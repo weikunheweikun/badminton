@@ -109,7 +109,7 @@ class AttributeMatch(Match):
     def _critical(self):
         # Close late points, game points, or match points; no automatic comeback bonus.
         a,b=self.score
-        return max(a,b)>=12 and (abs(a-b)<=3 or max(a,b)>=14)
+        return max(a,b)>=12 and abs(a-b)<=3
     def point(self):
         if max(self.games)>=2:raise ValueError('match finished')
         if self.spatial:return self.spatial_point()
@@ -192,8 +192,9 @@ class AttributeMatch(Match):
         players=[]
         for i,p in enumerate(self.profiles):
             self.short[i]=.88*self.short[i]+self.rng.gauss(0,.24*clip(1-(p['专注度']-85)*.023,.55,1.5))
-            common=self.form[i]+self.day_form[i]+clip(self.short[i],-3,3)-self.injury[i]
-            if key:common+=(p['抗压能力']-85)*.48
+            # Daily and match form affect execution, but not at full strength in every attribute.
+            common=.38*self.form[i]+.38*self.day_form[i]+clip(self.short[i],-3,3)-self.injury[i]
+            if key:common+=(p['抗压能力']-(self.profiles[0]['抗压能力']+self.profiles[1]['抗压能力'])/2)*.18
             # Compress attribute differences moderately, retain individual strengths and daily form.
             attrs={k:clip(85+(v-85)*0.70+common*0.70,35,99) for k,v in p.items()}
             players.append({'name':str(i),'style':self.styles[i] if len(self.styles)==2 else style_for(p),'attrs':attrs,'raw':p,**(self.body_profiles[i] if len(self.body_profiles)==2 else {})})

@@ -202,7 +202,7 @@ def prune_match_archive(s, migrate=False):
             for row in rec['log']:row.pop('spatial',None)
 
 
-def play(s,eid,until='match',retire_id=None,fast=False):
+def play(s,eid,until='match',retire_id=None,fast=False,skip_plan=None):
     e=event(s,eid);v=s['v42']['events'][eid]
     if v['settled'] or v['cursor']>=len(v['queue']):raise ValueError('no match')
     item=v['queue'][v['cursor']];a,b=item['a'],item['b']
@@ -215,6 +215,10 @@ def play(s,eid,until='match',retire_id=None,fast=False):
             w=None if ua and ub else b if ua else a;kind='bye' if (a is None or b is None) and w else 'void' if w is None else 'walkover';v['walkovers']+=int(kind=='walkover')
             return complete(s,e,v,item,{'winner':w,'history':[],'outcome':kind})
     m=restore_match(v['active']) if v['active'] else start_match_v71(s,eid,a,b,item['stage'],item['serial'],fast=fast or not bool({a,b}&set(s['club']['roster'])))
+    if skip_plan is not None and {a,b}&set(s['club']['roster']):
+        if not m.spatial:raise ValueError('当前比赛不支持跳过战术')
+        s['coach_current']={'key':[eid,item['serial'],a,b],'plans':{str(i):dict(skip_plan) for i,pid in enumerate((a,b)) if pid in s['club']['roster']}}
+        if not v['active']:m.spatial_detail=False
     coach=s.get('coach_current',{})
     if m.spatial and coach.get('key')==[eid,item['serial'],a,b]:m.coach_plans=coach.get('plans',{})
     if retire_id is not None:
@@ -230,7 +234,11 @@ def play(s,eid,until='match',retire_id=None,fast=False):
     # Completed matches never need RNG state or a full copy of the active rally log.
     snap={k:getattr(m,k) for k in ('a','b','spatial','spatial_detail','score','games','history','server','ends','fatigue','form','day_form','body_profiles')}
     rec={**item,'event_id':eid,'seed':m.seed,'winner':winner,'history':m.history,'final_snapshot':snap,'engine_version':m.engine_version,'simulation_mode':'spatial' if m.spatial else 'abstract','managed':managed,'statistics':match_statistics(m.log) if managed else None,'outcome':outcome,'log_available':True}
-    if managed:rec['log']=m.log
+    if managed:
+        rec['log']=m.log
+        if m.spatial:
+            defaults={'mode':'auto','target':'auto','risk':'normal','pace':'normal','recovery':'auto'}
+            rec['final_coach_by_player']={str(pid):dict(getattr(m,'coach_plans',{}).get(str(i),defaults)) for i,pid in enumerate((a,b)) if pid in s['club']['roster']}
     s['matches'].append(rec)
     if managed:prune_match_archive(s)
     for k,i in enumerate((a,b)):

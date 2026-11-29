@@ -253,10 +253,44 @@ return {stepAnchor,gaitFoot,prepareRally,scheduledFoot,motionFrame};
 })();
 
 
+/* Upper-body choreography. All channels are deterministic, sampled in rally
+   time, and fade out before the exact engine contact. No engine RNG or root edits. */
+globalThis.SmashGesture=(()=>{
+ const {cl,mix,pt,V,blend,smooth}=SmashAnimMath;
+ const poses={
+  overhead:{ready:[.22,.23,-.15,.22,.12,1],load:[-.25,.33,.12,-.47,.10,.88],release:[.10,.33,.36,.26,.10,.95],free:[.32,-.27,.38],turn:.40,follow:[.24,-.25,-.26,.45,-.45,-.42]},
+  smash:{ready:[.22,.24,-.12,.25,.15,1],load:[-.30,.35,.09,-.62,.12,.78],release:[.09,.36,.40,.32,.14,.90],free:[.37,-.27,.43],turn:.48,follow:[.24,-.39,-.44,.31,-.64,-.65]},
+  overBack:{ready:[.23,-.15,-.12,.25,-.25,1],load:[.12,-.34,.16,-.25,-.78,.58],release:[.28,-.28,.30,.20,-.48,.85],free:[-.18,-.31,.03],turn:-.32,follow:[.38,.12,.02,.68,.31,.44]},
+  lowFore:{ready:[.30,.17,-.28,.74,.32,.40],load:[.11,.36,-.44,.48,.48,-.35],release:[.33,.30,-.36,.78,.20,.12],free:[-.18,-.36,-.12],turn:.19},
+  lowBack:{ready:[.28,-.16,-.28,.78,-.34,.40],load:[.21,-.38,-.42,.55,-.62,-.30],release:[.36,-.25,-.33,.78,-.32,.14],free:[-.22,-.31,-.15],turn:-.20},
+  fore:{ready:[.29,.19,-.18,.65,.39,.70],load:[.00,.39,-.06,.33,.82,.28],release:[.27,.29,.02,.82,.24,.35],free:[.05,-.32,-.16],turn:.18},
+  back:{ready:[.29,-.14,-.18,.68,-.42,.70],load:[.18,-.39,-.06,.25,-.82,.28],release:[.33,-.26,.02,.82,-.24,.35],free:[-.16,-.29,-.13],turn:-.20},
+  block:{ready:[.31,-.03,-.24,.76,.04,.58],load:[.30,-.09,-.29,.83,-.15,.35],release:[.37,-.05,-.24,.89,-.08,.38],free:[.14,-.30,-.22],turn:0,follow:[.36,-.04,-.24,.86,.04,.48]},
+  net:{ready:[.32,.12,-.22,.72,.10,.68],load:[.32,.19,-.32,.82,.20,.25],release:[.40,.13,-.27,.90,.08,.24],free:[-.17,-.32,-.15],turn:.09,follow:[.39,.10,-.28,.89,.08,.32]},
+  kill:{ready:[.31,.17,-.09,.38,.15,.92],load:[.24,.23,.06,.32,.20,.93],release:[.38,.20,.16,.73,.11,.65],free:[.13,-.30,-.06],turn:.12},
+  serveFore:{ready:[.10,.27,-.44,.50,.28,-.72],load:[-.28,.34,-.46,-.24,.45,-.72],release:[.15,.30,-.39,.82,.10,-.38],free:[.36,-.10,-.30],turn:.22},
+  serveBack:{ready:[.24,-.17,-.29,.79,-.31,.15],load:[.19,-.28,-.32,.55,-.65,.13],release:[.38,-.15,-.27,.93,-.14,.20],free:[.37,-.06,-.25],turn:-.10}
+ };
+ function family(e,ac){if(!e||!ac)return null;if(ac.type==='serveFore'||ac.type==='serveBack')return ac.type;if(ac.type==='overBack')return 'overBack';if(ac.type==='jump'||ac.type==='overFore')return e.kind==='smash'?'smash':'overhead';if(e.kind==='block')return 'block';if(e.kind==='net')return 'net';if(e.kind==='kill')return 'kill';return poses[ac.type]?ac.type:'fore';}
+ function ball(e,t,prev,next){if(!e)return null;if(t<0&&prev)return Smash.ballAt(prev.ball,cl(prev.duration+t,0,prev.duration));if(t>e.duration&&next)return Smash.ballAt(next.ball,cl(t-e.duration,0,next.duration));if(t<0)return pt(e.ball.from.x,e.ball.from.y,e.ball.h);return Smash.ballAt(e.ball,cl(t,0,e.duration));}
+ function gaze(e,t,prev,next,head,f,axis,side,opponent){
+  // A short symmetric time filter follows the recorded shuttle, including across
+  // stroke boundaries; a close shuttle cannot cause a 180-degree neck flip.
+  let target=opponent;
+  if(e){target=pt(0,0,0);for(const [d,w] of [[-.065,.20],[0,.50],[.065,.30]])target=V.add(target,V.mul(ball(e,t+d,prev,next),w));}
+  if(!target)return {forward:f,up:axis,side};
+  const d=V.sub(target,head),along=V.dot(d,f),lateral=V.dot(d,side),horizontal=Math.hypot(d.x,d.y),weight=smooth(horizontal/.55),yaw=cl(Math.atan2(lateral,Math.max(.24,along)),-1.31,1.31)*weight,pitch=cl(Math.atan2(d.z,Math.max(.38,horizontal)),-.65,.78);
+  const planar=V.unit(V.add(V.mul(f,Math.cos(yaw)),V.mul(side,Math.sin(yaw)))),forward=V.unit(V.add(V.mul(planar,Math.cos(pitch)),pt(0,0,Math.sin(pitch)))),right=V.unit(pt(-planar.y,planar.x,0)),up=V.unit(pt(-planar.x*Math.sin(pitch),-planar.y*Math.sin(pitch),Math.cos(pitch)));
+  return {forward,up,side:V.dot(right,side)<0?V.mul(right,-1):right};
+ }
+ function sample(a,b,u){return a.map((x,i)=>mix(x,b[i],smooth(u)));}
+ return {poses,family,ball,gaze,sample};
+})();
+
 /* skeleton */
 globalThis.SmashSkeleton=(()=>{
 const S=Smash,{cl,mix,pt,blend,V,smooth,armIK,bezier,BODY}=SmashAnimMath,{action,strokeMotion,BACKHAND}=SmashStrokes,{stepAnchor,gaitFoot,scheduledFoot}=SmashFootwork;
-function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,profile={}){
+function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,profile={},idle=null){
  const BODY=SmashParts.bodyFor(profile),hand=BODY.hand,scale=BODY.scale,deltaZ=BODY.heightDelta;
  let motionT=e?Math.min(t,e.duration):t,front=(i^ends)===0?1:-1,plan=e?.plans[i],state=[4,5].includes(plan?.model)?S.pathState(plan,motionT):null,v=plan?S.pathPos(plan,Math.min(e.duration,t+.035)):p,prev=plan?S.pathPos(plan,Math.max(0,t-.035)):p,dx=state?state.vel.x*.07:v.x-prev.x,dy=state?state.vel.y*.07:v.y-prev.y;
  const whole=plan&&SmashFootwork.motionFrame(plan,motionT);if(whole&&t>=0&&t<=e.duration){dx=whole.vx*.07;dy=whole.vy*.07;}
@@ -282,6 +316,15 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  let backMotion=BACKHAND[ac?.type],base=front===1?0:Math.PI;
  // Backhand leads with the racket shoulder, then opens toward the net.
  const geometry=special?.geometry||hit?.contactGeometry;
+ // Read the incoming flight before preparing. The long lead belongs only to
+ // the receiver; in rapid exchanges the cue naturally collapses to a compact guard.
+ const incoming=nextEvent?.actor===i?nextEvent:null,incAction=incoming?action(incoming,ends,hand,deltaZ):null,incFamily=SmashGesture.family(incoming,incAction),incPose=SmashGesture.poses[incFamily];
+ const read=Math.min(e?.duration||0,plan?.readDelay??plan?.delay??.10),remaining=e?e.duration-t:0,lead=incFamily==='smash'||incFamily==='overhead'||incFamily==='overBack'?.69:.33;
+ const cue=incPose&&t>=0?smooth((t-read)/.13)*smooth((lead-remaining)/.23)*(1-smooth(env/.78))*(1-specialEnv):0;
+ const prepFamily=SmashGesture.family(hit,ac),gesture=SmashGesture.poses[prepFamily],prepU=hit&&dt<0?cl((dt+M.pre)/M.pre,0,1):0;
+ const loadWeight=gesture&&dt<0&&!special&&!hit.miss?smooth(prepU/.29)*(1-smooth((prepU-.54)/.46)):0;
+ const idleServe=!e&&idle?.server===i&&!restMotion?1:!e&&idle?.server===i?1-smooth(run/.20):0;
+
  let shotYaw=backMotion?(dt<0?mix(backMotion.yaw[0],backMotion.yaw[1],smooth((dt+M.pre)/M.pre)):mix(backMotion.yaw[1],backMotion.yaw[2],smooth(dt/(M.post*.65)))):swing+(ac?.aroundHead?-.22:0),hipYaw=base+mix(movingYaw,hand*shotYaw*(backMotion?.55:.62),env),theta=hipYaw+cl(env*(hand*shotYaw-(hipYaw-base)),power?-.48:-.32,power?.48:.32);
  const angleDelta=(a,b)=>Math.atan2(Math.sin(b-a),Math.cos(b-a));
  const align=geometry?smooth(1-Math.abs(dt)/Math.min(special?.type==='between'?.27:.20,dt<0?M.pre:M.post)):0;
@@ -292,6 +335,9 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
   const local=dt<0?prepLocal+angleDelta(prepLocal,impactLocal)*u:impactLocal+angleDelta(impactLocal,followLocal)*u;
   theta=base+movingYaw*(1-env)+local*env;hipYaw=base+movingYaw*(1-env)+local*env*(1-.35*(1-align));
  }
+ // Shoulder/hip separation builds during the read and coil, then unwinds.
+ const extraTurn=hand*((incPose?.turn||0)*cue*.70+(gesture?.turn||0)*loadWeight*.44);
+ theta-=extraTurn;hipYaw-=extraTurn*.42;
  if(special?.type==='spin'&&dt<0){const turn=hand*2*Math.PI*smooth((dt+M.pre)/M.pre);hipYaw+=turn;theta+=turn;}
  // The trunk returns continuously to the locomotion pose after the arm follow-through.
  // Evaluate both adjacent own strokes so a short flight cannot cut recovery at an event boundary.
@@ -321,7 +367,18 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
   let body=(a,b,z)=>pt(shoulder.x+fx*a*scale+rx*b*scale,shoulder.y+fy*a*scale+ry*b*scale,shoulder.z+(z-shoulder.z)*scale),R=V.add(shoulder,V.mul(right,BODY.shoulderHalf)),L=V.add(shoulder,V.mul(right,-BODY.shoulderHalf));
  // Neutral grip: elbows relaxed and bent, racket upright and slightly forward,
  // hands in front of the chest rather than an extended horizontal racket.
- let readyWrist=body(.28,.16,shoulder.z-.26),readyAim=V.unit(V.add(V.mul(f,.61),V.add(V.mul(right,.13),pt(0,0,.78)))),ready=V.add(readyWrist,V.mul(readyAim,BODY.racketCenter)),target=ready;
+ let readyWrist=body(.28,.16,shoulder.z-.26),readyAim=V.unit(V.add(V.mul(f,.61),V.add(V.mul(right,.13),pt(0,0,.78))));
+ const localGrip=v=>({wrist:body(v[0],v[1],shoulder.z+v[2]),aim:V.unit(V.add(V.mul(f,v[3]),V.add(V.mul(right,v[4]),pt(0,0,v[5]))))});
+ const safeAim=(a,b,u)=>{let d=V.unit(blend(a,b,u));return V.len(d)>.1?d:a;};
+ // Compact, ball-side guard while moving; the free arm counterbalances rather than pumps mechanically.
+ const shuttle=SmashGesture.ball(e,t,prevEvent,nextEvent),ballSide=shuttle?cl((shuttle.y-p.y)*front*hand/1.8,-1,1):0,ballHigh=shuttle?smooth((shuttle.z-1.1)/1.6):.45;
+ const guard=localGrip([.29,.13+ballSide*.15,-.30+ballHigh*.14,.65,.13+ballSide*.26,.70+ballHigh*.28]);
+ const guardWeight=(1-env)*.62; // receiver holds racket forward
+ readyWrist=blend(readyWrist,guard.wrist,guardWeight);readyAim=safeAim(readyAim,guard.aim,guardWeight);
+ if(incPose&&cue>0){const v=localGrip(incPose.ready);readyWrist=blend(readyWrist,v.wrist,cue*.86);readyAim=safeAim(readyAim,v.aim,cue*.86);}
+ const serveSetup=hit?.n===1&&dt<0?1-smooth(prepU/.45):0;
+ if(idleServe>0||serveSetup>0){const v=localGrip((gesture&&serveSetup>0?gesture:SmashGesture.poses.serveFore).ready),w=Math.max(idleServe,serveSetup);readyWrist=blend(readyWrist,v.wrist,w);readyAim=safeAim(readyAim,v.aim,w);}
+ let ready=V.add(readyWrist,V.mul(readyAim,BODY.racketCenter)),target=ready;
  if(hit){let back=ac.back,localPoint=v=>body(v[0],v[1],shoulder.z+v[2]),prep=localPoint(backMotion?.prep||M.prep),followVector=backMotion?.follow||M.follow;
  if(ac.type==='lowBack'&&['net','block'].includes(hit.kind))followVector=[.46,-.23,-.24];
  if(ac.type==='lowBack'&&hit.kind==='lift')followVector=[.56,.04,.45];
@@ -341,11 +398,25 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  if(physical&&impactBlend>.999){const line=V.unit(V.sub(contact,R)),len=V.len(V.sub(contact,R)),shaftLen=BODY.racketCenter,armLen=cl(len-shaftLen,.09,BODY.upperArm+BODY.forearm-.003);if(len<shaftLen+.09){const wristLen=cl(shaftLen-len+.015,.09,BODY.upperArm+BODY.forearm-.003),cos=cl((len*len+shaftLen*shaftLen-wristLen*wristLen)/(2*Math.max(.001,len)*shaftLen),-1,1);let perp=V.sub(right,V.mul(line,V.dot(right,line)));if(V.len(perp)<.01)perp=V.sub(pt(0,0,1),V.mul(line,line.z));aim=V.add(V.mul(line,cos),V.mul(V.unit(perp),Math.sqrt(1-cos*cos)));}else aim=line;wantedWrist=V.sub(contact,V.mul(aim,shaftLen));}
  if(physical?.impact&&impactBlend>0){const w=impactBlend**2;let ia=V.unit(blend(aim,physical.impact.aim,w));if(V.len(ia)>.1)aim=ia;wantedWrist=blend(wantedWrist,V.add(R,V.sub(physical.impact.wrist,physical.shoulder)),w);}
  let blendHit=smooth(env/.48);if(!hit)blendHit=0;aim=V.unit(blend(readyAim,aim,blendHit));if(V.len(aim)<.01)aim=readyAim;wantedWrist=blend(readyWrist,wantedWrist,blendHit);
+ // Explicit wrist/shaft key poses (guard -> cock -> acceleration), not a
+ // translation of the racket head. Fade ahead of the contact tangent.
+ if(gesture&&dt<0&&!special&&!hit.miss){const u=prepU,clip=u<.46?SmashGesture.sample(gesture.ready,gesture.load,u/.46):SmashGesture.sample(gesture.load,gesture.release,(u-.46)/.54),g=localGrip(clip),w=smooth(u/.20)*(1-smooth((u-.58)/.42))*(1-impactBlend)*.92;wantedWrist=blend(wantedWrist,g.wrist,w);aim=safeAim(aim,g.aim,w);}
+ // Controlled follow-through returns to guard without adding time to the stroke.
+ if(gesture?.follow&&dt>0&&!special&&!hit.miss){const u=cl(dt/M.post,0,1),g=localGrip(gesture.follow),w=smooth((u-.17)/.26)*(1-smooth((u-.52)/.48))*(1-impactBlend)*.65;wantedWrist=blend(wantedWrist,g.wrist,w);aim=safeAim(aim,g.aim,w);}
  // Drive the wrist and shaft through contact with a nonzero, shot-dependent tangent.
  const kinetic=hit&&SmashStrokes.impactCurve(hit,dt,M,BODY,R,aim,wantedWrist);
  if(kinetic){aim=kinetic.aim;wantedWrist=kinetic.wrist;}
  let backPole=backMotion?.elbow,pole=backPole?V.add(V.mul(f,backPole[0]*blendHit),V.add(V.mul(right,mix(.48,backPole[1],blendHit)),pt(0,0,mix(-.8,backPole[2],blendHit)))):V.add(V.mul(right,mix(.48,.72,blendHit)),pt(-fx*.18,-fy*.18,over?.12:-.8)),arm=armIK(R,wantedWrist,pole,BODY.upperArm,BODY.forearm),racket=V.add(arm.wrist,V.mul(aim,shaft));
  let freeReady=body(.23,-.17,shoulder.z-.30),freePrep=power?body(.29,-.29,shoulder.z+.48):backMotion?body(-.12,-.40,shoulder.z+(over?.12:-.30)):body(over?.28:low?-.30:.16,over?-.32:-.37,shoulder.z+(over?.37:low?-.22:-.14)),freeFollow=power?body(.17,-.10,shoulder.z-.39):body(-.08,-.33,shoulder.z-.36),nonTarget=hit?blend(freeReady,dt<0?freePrep:blend(freePrep,freeFollow,smooth(dt/(M.post*.65))),env):freeReady,other=armIK(L,nonTarget,V.add(V.mul(right,-1),pt(0,0,-.65)),BODY.upperArm,BODY.forearm);
+ // Free hand points toward an overhead shuttle, retracts before the swing,
+ // and spreads for low lunges. Preserve the rescue-specific brace below.
+ if(!special){let free=other.wrist;
+  if(incPose&&cue>0){const a=incPose.free;free=blend(free,body(a[0],a[1],shoulder.z+a[2]),cue*.65);}
+  if(gesture&&dt<0){const a=gesture.free;free=blend(free,body(a[0],a[1],shoulder.z+a[2]),loadWeight*.90);}
+  if(run>0){const phase=stepL?.lift-stepR?.lift||0,weight=run*(1-env)*(1-cue)*.70;free=blend(free,body(.12-phase*.8,-.32,shoulder.z-.29+Math.abs(phase)*.25),weight);}
+  if(idleServe>0||serveSetup>0)free=blend(free,body(.36,-.10,shoulder.z-.30),Math.max(idleServe,serveSetup));
+  other=armIK(L,free,V.add(V.mul(right,-1),pt(0,0,-.65)),BODY.upperArm,BODY.forearm);
+ }
  if(special?.type==='dive'){const d=V.unit(pt(contact.x-hit.start[hit.actor].x,contact.y-hit.start[hit.actor].y,0)),brace=pt(L.x+d.x*.23-right.x*.10,L.y+d.y*.23-right.y*.10,.09);other=armIK(L,blend(other.wrist,brace,specialEnv*.90),V.add(V.mul(right,-1),pt(0,0,-.65)),BODY.upperArm,BODY.forearm);}
  // Distance-driven alternating foot placement. Shuffle / crossover / retreat
  // differ by step length, side orientation and stance width.
@@ -375,8 +446,8 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  const softEdge=Math.max(.001,maxStep*.84);if(lenPlanar>softEdge){const excess=Math.max(0,lenPlanar-maxStep),span=Math.max(.001,maxStep-softEdge),safe=Math.min(maxStep,softEdge+span*Math.tanh((lenPlanar-softEdge)/span));ankle.x=h.x+planar.x*safe/lenPlanar;ankle.y=h.y+planar.y*safe/lenPlanar;if(!jump&&excess>.025){ankle.z+=Math.min(.095,excess*.28)*smooth(excess/.10);if(env<.45)mode='调整步 / 换脚';}}
  let kneePole=V.add(hf,V.mul(hr,j*.12)),leg=armIK(h,ankle,kneePole,BODY.thigh,BODY.shin);legs.push({h,knee:leg.elbow,ankle:leg.wrist});}
  if(jump&&env>.4)mode=jumpLift>.008?(power?'跳杀 · 腾空击球':'剪刀步 · 腾空击球'):(dt<0?'起跳准备':'落地缓冲');else if(power&&env>.42)mode=dt<-.065?'重杀 · 蓄力架拍':dt<.10?'重杀 · 蹬转下压':'重杀 · 随挥回位';if(special&&env>.32)mode=special.label+(dt>.10?' · 恢复重心':'');if(hit?.miss&&env>.25)mode='受压挥空';
- const head=V.add(shoulder,V.mul(axis,BODY.headOffset));let com=pt(0,0,0);const mass=(q,w)=>{com=V.add(com,V.mul(q,w));};mass(blend(hip,shoulder,.53),.49);mass(head,.08);for(const leg of legs){mass(blend(leg.h,leg.knee,.43),.10);mass(blend(leg.knee,leg.ankle,.43),.045);mass(leg.ankle,.015);}for(const [sh,limb] of [[R,arm],[L,other]]){mass(blend(sh,limb.elbow,.44),.027);mass(blend(limb.elbow,limb.wrist,.43),.022);mass(limb.wrist,.006);} // normalized mass sum = 1
- return {com,special:special?.type||null,body:BODY,hand,front,hip,shoulder,R,L,arm,other,racket,aim,legs,f,right,hr,hf,axis,head:V.add(shoulder,V.mul(axis,BODY.headOffset)),contact,dt,ac,M,env,mode,yaw:theta,airborne:jumpLift>.008||.035*split*(1-env)>.009||lift>.06,impactNormal:kinetic?.normal||physical?.impact?.normal||null,impactBlend:kinetic?.weight??impactBlend,impactSpeed:kinetic?.speed??null,contactGap:contact?V.len(V.sub(contact,racket)):null};}
+ const head=V.add(shoulder,V.mul(axis,BODY.headOffset));const gaze=SmashGesture.gaze(e,t,prevEvent,nextEvent,head,f,axis,pt(-f.y,f.x,0),blend(idle?.opponent||pt(p.x+front*5,p.y,1.35),other.wrist,idleServe));let com=pt(0,0,0);const mass=(q,w)=>{com=V.add(com,V.mul(q,w));};mass(blend(hip,shoulder,.53),.49);mass(head,.08);for(const leg of legs){mass(blend(leg.h,leg.knee,.43),.10);mass(blend(leg.knee,leg.ankle,.43),.045);mass(leg.ankle,.015);}for(const [sh,limb] of [[R,arm],[L,other]]){mass(blend(sh,limb.elbow,.44),.027);mass(blend(limb.elbow,limb.wrist,.43),.022);mass(limb.wrist,.006);} // normalized mass sum = 1
+ return {com,special:special?.type||null,body:BODY,hand,front,hip,shoulder,R,L,arm,other,racket,aim,legs,f,right,hr,hf,axis,head,gaze,contact,dt,ac,M,env,mode,yaw:theta,airborne:jumpLift>.008||.035*split*(1-env)>.009||lift>.06,impactNormal:kinetic?.normal||physical?.impact?.normal||null,impactBlend:kinetic?.weight??impactBlend,impactSpeed:kinetic?.speed??null,contactGap:contact?V.len(V.sub(contact,racket)):null};}
 return {pose};
 })();
 
@@ -489,9 +560,12 @@ let gripEnd=V.add(arm.wrist,V.mul(aim,.10)),neck=V.add(racket,V.mul(aim,-.13));b
 
 // Head and hair use an oriented ellipsoid, with the hair covering the rear
 // and upper head. Front facial shading never appears through the back.
-const N=16,levels=[-1,-.83,-.48,0,.48,.83,1],hc=levels.map(v=>V.add(head,V.mul(axis,v*.102*hs))),hrings=levels.map((v,k)=>ringAt(hc[k],Math.max(.001,.072*Math.sqrt(1-v*v)),Math.max(.001,.079*Math.sqrt(1-v*v)),N));
-shell(hrings,hc,(k,j,mid,rad)=>{let facing=V.dot(rad,fw)/(.079*hs),upper=(levels[k]+levels[k+1])*.5;let isHair=upper>.48||(upper>-.65&&facing<-.18)||(upper>.10&&facing<.25);return shade(isHair?hair:'#d1b398',.96+.07*Math.max(0,facing))});
-const tie=V.add(head,V.add(V.mul(fw,-.081*hs),V.mul(axis,.025*hs))),tail=V.add(tie,V.add(V.mul(fw,-.077*hs),V.mul(axis,-.103*hs)));bone(tie,tail,hair,.051);dot(tail,.032,.044,hair);dot(tie,.034,.032,hair);dot(V.add(tie,V.mul(fw,-.028*hs)),.018,.018,shirts[i]);
+const headF=a.gaze?.forward||fw,headUp=a.gaze?.up||axis,headSide=a.gaze?.side||side;
+const N=16,levels=[-1,-.83,-.48,0,.48,.83,1],hc=levels.map(v=>V.add(head,V.mul(headUp,v*.102*hs))),hrings=levels.map((v,k)=>Array.from({length:N},(_,j)=>{const angle=j/N*Math.PI*2,r=Math.sqrt(Math.max(0,1-v*v));return V.add(hc[k],V.add(V.mul(headSide,Math.max(.001,.072*r)*Math.cos(angle)*hs),V.mul(headF,Math.max(.001,.079*r)*Math.sin(angle)*hs)));}));
+shell(hrings,hc,(k,j,mid,rad)=>{let facing=V.dot(rad,headF)/(.079*hs),upper=(levels[k]+levels[k+1])*.5;let isHair=upper>.48||(upper>-.65&&facing<-.18)||(upper>.10&&facing<.25);return shade(isHair?hair:'#d1b398',.96+.07*Math.max(0,facing))});
+const tie=V.add(head,V.add(V.mul(headF,-.081*hs),V.mul(headUp,.025*hs))),tail=V.add(tie,V.add(V.mul(headF,-.065*hs),pt(0,0,-.108*hs)));bone(tie,tail,hair,.051);dot(tail,.032,.044,hair);dot(tie,.034,.032,hair);dot(V.add(tie,V.mul(headF,-.028*hs)),.018,.018,shirts[i]);
+// Small nose silhouette, only on the visible face, makes head tracking legible.
+const nose=V.add(head,V.add(V.mul(headF,.081*hs),V.mul(headUp,-.008*hs)));if(V.dot(headF,V.sub(camera,head))>0)dot(nose,.017,.022,'#c6a58c');
 items.sort((a,b)=>b.depth-a.depth);for(const item of items)item.draw();if(a.special&&a.env>.55)text(a.mode,foot.x,foot.y+19,'#f6e8b5',10,750);
 };
 
@@ -522,7 +596,7 @@ return {reviewInfo,paint(ctx,r,info,elapsed){c=ctx;reviewState={r,info,elapsed};
 /* renderer */
 const spatialArena=(()=>{const S=Smash,cl=(x,a,b)=>Math.max(a,Math.min(b,x)),mix=(a,b,t)=>a+(b-a)*t;
 const $=id=>document.getElementById(({trail:'arenaTrail',crowd:'arenaCrowd'})[id]||id);
-const shirts=['#e3e5d9','#bd8584'],dark=['#687e83','#79565e'];let camera='low';const mobileQuery=matchMedia('(max-width:740px)');let cv,c,match,visible,active,rest=0,flip=false,mobile=false,W=1280,H=720;
+const shirts=['#e3e5d9','#bd8584'],dark=['#687e83','#79565e'];let camera='low';const mobileQuery=matchMedia('(max-width:740px)');let cv,c,match,visible,active,idlePositions=null,rest=0,flip=false,mobile=false,W=1280,H=720;
 let scene=null,frame=null;
 function configure(target){const portrait=mobileQuery.matches;if(cv===target&&scene&&portrait===mobile)return;cv=target;mobile=portrait;W=mobile?680:1280;H=mobile?920:720;frame=null;cv.width=Math.round(W*1.5);cv.height=Math.round(H*1.5);c=cv.getContext('2d');c.setTransform(cv.width/W,0,0,cv.height/H,0,0);c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';scene=createSmashVenue({W,H,cl,$,camera,perspective,P,poly,line,ellipse,text,ground});}
 // Redraw even when paused or idle, without replacing the canvas or advancing playback.
@@ -548,13 +622,13 @@ function ground(x0,x1,y0,y1,fill,stroke){poly([P(x0,y0),P(x1,y0),P(x1,y1),P(x0,y
 const venueFor=id=>{if(!scene){scene=createSmashVenue({W,H,cl,$,camera,perspective,P,poly,line,ellipse,text,ground});}return scene.venueFor(id)};let venue=null;
 function field(){scene.field(c,cv,venue)}
 function net(){scene.net(c)}
-function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null){return SmashSkeleton.pose(i,p,e,t,ends,nextEvent,restMotion,prevEvent,rest,match.players[i].bodyProfile)}
+function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null){return SmashSkeleton.pose(i,p,e,t,ends,nextEvent,restMotion,prevEvent,rest,match.players[i].bodyProfile,!e?{server:visible.server,opponent:idlePositions?.[i^1]?{...idlePositions[i^1],z:1.35}:null}:null)}
 function cameraEye(){let a=(frame||cameraFrame()).a,distance=mobile?25:22,x=6.7-distance*Math.cos(a);return pt(flip?13.4-x:x,0,1.25+distance*Math.sin(a));}
 function player(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null){drawSmashPlayer({p3,perspective,ellipse,shirts,text,dark,pose,P,line,poly,flip,eye:cameraEye},i,p,e,t,ends,nextEvent,restMotion,prevEvent)}
 function ballVisual(e,t,terminal,drop=0){drawSmashShuttle({W,H,active,pose,p3,ellipse,kmh,color,$,c,line,poly,text},e,t,terminal,drop)}
 const replay=createSmashReplay({W:840,H:660,cl,mix,$,text,line,ellipse,kmh,color});const reviewInfo=replay.reviewInfo;
 function draw(e=null,t=0,ends=visible.ends,terminal=false,positions=null,drop=0,restMotion=null){flip=false;field();let near=arenaNear(visible.ids,ends);flip=near!==ends;let p=positions||(e?e.plans.map(plan=>S.pathPos(plan,t)):S.servePositions(visible.server,visible.score,ends));let far=near^1,nxt=!terminal&&e&&active?active.r.events[e.n]:null,prv=!terminal&&e&&active?active.r.events[e.n-2]:null;let poseTime=terminal&&e?t+Math.min(.38,Math.max(0,drop)):t;// The held shuttle in the idle serve pose must not appear through the player's back.
-let held=null,heldBehind=false;if(!e){let i=visible.server,a=p[i],body=SmashParts.bodyFor(match.players[i].bodyProfile),sign=(i^ends)===0?1:-1;held=p3({x:a.x+sign*.29,y:a.y+sign*.08*body.hand},cl(1.03*body.scale,.85,1.14));heldBehind=held.s<P(a.x,a.y,cl(1.03*body.scale,.85,1.14)).s;}
+idlePositions=e?null:p;let held=null,heldBehind=false;if(!e){let i=visible.server,a=p[i],v=pose(i,a,null,0,ends,null,restMotion),w={...v.other.wrist,z:v.other.wrist.z-.035};held=p3(w,w.z);heldBehind=held.s<P(a.x,a.y,w.z).s;}
 const heldDraw=()=>ellipse(held,3.5,3.5,'#f7e9cc');const paint=i=>{if(held&&visible.server===i&&heldBehind)heldDraw();player(i,p[i],e,poseTime,ends,nxt,restMotion,prv);if(held&&visible.server===i&&!heldBehind)heldDraw()};paint(far);net();paint(near);if(e)ballVisual(e,t,terminal,drop);}
 
 let bindKey='';function bind(m,r){let target=$('spatialCourt');if(!target)return false;configure(target);if(!venue||venue.key!==m.event_id)venue=venueFor(m.event_id);let key=m.event_id+'|'+m.a+'|'+m.b;if(bindKey!==key){bindKey=key;match={players:[{name:nm(m.a)},{name:nm(m.b)}]};}const anatomy=r?.bodyProfiles??(r?[]:m.body_profiles??[]);match.players.forEach((p,i)=>p.bodyProfile=anatomy[i]||{});visible={ends:m.ends??0,server:m.server??0,score:m.score,ids:[m.a,m.b]};active=r?{r}:null;if(r)SmashFootwork.prepareRally(r);return true;}
