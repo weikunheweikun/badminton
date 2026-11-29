@@ -207,7 +207,7 @@ function prepareRally(r){
  if(!r?.events?.length||!r.events.every(e=>e.plans?.length===2)||prepared.has(r))return;prepared.add(r);SmashRescues.prepare(r);SmashStrokes.prepareWindows(r);SmashSkeleton.prepareMemory(r);
  for(let i=0;i<2;i++){
   const front=(i^r.ends)===0?1:-1,body=SmashParts.bodyFor(r.bodyProfiles?.[i]),hand=body.hand,scale=body.scale,dominant=hand===1?1:0,samples=[],contacts=[],ownShots=[],bouts=[];let distance=0,time=0,last=null;
-  for(const e of r.events){let p=e.plans[i];if(e.actor===i){const c={t:time,x:e.ball.from.x,y:e.ball.from.y,h:e.ball.h,kind:e.kind};ownShots.push(c);if(e.n>1)contacts.push(c);}for(let k=0,n=Math.max(1,Math.ceil(e.duration/.02));k<=n;k++){if(k===0&&samples.length)continue;let t=e.duration*k/n,q=Smash.pathState(p,t),pos=q.pos;if(last)distance+=Math.hypot(pos.x-last.x,pos.y-last.y);samples.push({t:time+t,d:distance,x:pos.x,y:pos.y,vx:q.vel.x,vy:q.vel.y});last=pos;}time+=e.duration;}
+  for(const e of r.events){let p=e.plans[i];if(e.actor===i){const c={t:time,x:e.ball.from.x,y:e.ball.from.y,h:e.ball.h,kind:e.kind,geometry:e.contactGeometry};ownShots.push(c);if(e.n>1)contacts.push(c);}for(let k=0,n=Math.max(1,Math.ceil(e.duration/.02));k<=n;k++){if(k===0&&samples.length)continue;let t=e.duration*k/n,q=Smash.pathState(p,t),pos=q.pos;if(last)distance+=Math.hypot(pos.x-last.x,pos.y-last.y);samples.push({t:time+t,d:distance,x:pos.x,y:pos.y,vx:q.vel.x,vy:q.vel.y});last=pos;}time+=e.duration;}
   const first=samples[0],stance=(q,j)=>({x:q.x-.015*front,y:q.y+(j===0?-1:1)*front*.26*scale,yaw:0}),feet=[stance(first,0),stance(first,1)],initial=feet.map(q=>({...q})),steps=[[],[]];let lead=dominant;
   function sample(t){let lo=0,hi=samples.length-1;while(hi-lo>1){let m=(lo+hi)>>1;if(samples[m].t<t)lo=m;else hi=m;}let a=samples[lo],b=samples[hi],u=cl((t-a.t)/Math.max(.00001,b.t-a.t),0,1);return {t:mix(a.t,b.t,u),x:mix(a.x,b.x,u),y:mix(a.y,b.y,u),vx:mix(a.vx,b.vx,u),vy:mix(a.vy,b.vy,u),d:mix(a.d,b.d,u)};}
   function add(j,start,end,to,lift,clip="recovery"){let from=feet[j];const prev=steps[j].at(-1)?.end??0;start=Math.max(start,prev);let d=Math.hypot(to.x-from.x,to.y-from.y);
@@ -222,12 +222,16 @@ function prepareRally(r){
    const hit=contacts.find(c=>c.t>=A.t+.06&&c.t<=B.t+.14&&Math.abs(c.t-B.t)<.24);
    // Turn-and-run only on a long, fast rearward chase; retain normal overhead shuffles.
    const rearDist=-forward,turnSide=Math.abs(lat)>.32?Math.sign(lat):hand;
-   const chase=smooth((rearDist-1.10)/.90)*smooth((meanSpeed-2.05)/1.30)*smooth((rearDist/Math.max(.01,len)-.48)/.35);
-   const chaseYaw=turnSide*cl(Math.PI-Math.atan2(Math.abs(lat),Math.max(.01,rearDist)),1.60,2.68);
+   const committedRear=!!hit?.geometry?.rearChase,impactLocal=Number.isFinite(hit?.geometry?.yaw)?Math.atan2(Math.sin(hit.geometry.yaw-(front===1?0:Math.PI)),Math.cos(hit.geometry.yaw-(front===1?0:Math.PI))):0;
+   // Never advertise a full back-facing sprint if the committed stroke is a
+   // prepared forehand or a net-facing backhand. For genuine rear-facing
+   // contacts, use the same turn side as the committed shoulder geometry.
+   const chase=smooth((rearDist-1.10)/.90)*smooth((meanSpeed-2.05)/1.30)*smooth((rearDist/Math.max(.01,len)-.48)/.35)*(hit?.geometry&&!committedRear&&Math.abs(impactLocal)<Math.PI/2?.55:1);
+   const chaseYaw=committedRear||(hit?.geometry?.back&&Math.abs(impactLocal)>Math.PI/2)?impactLocal:turnSide*cl(Math.PI-Math.atan2(Math.abs(lat),Math.max(.01,rearDist)),1.60,2.68);
    const previous=ownShots.filter(c=>c.t<=A.t+.04).at(-1),attack=previous&&['smash','half','kill'].includes(previous.kind)&&A.t-previous.t<.85&&forward>.30;
    const netPlant=!!(hit&&hit.h<1.85&&Math.abs(hit.x-6.7)<2.7&&forward>.30&&len>.45);
    const prevLunge=contacts.filter(c=>c.t<=A.t+.05).at(-1),exit=prevLunge&&prevLunge.h<1.85&&A.t-prevLunge.t<.38&&forward<-.12;
-   bouts.push({start:A.t,end:B.t,chase,chaseYaw,netPlant,hit:hit?.t??B.t,attack:!!attack,exit:!!exit,ux:(B.x-A.x)/Math.max(.01,len),uy:(B.y-A.y)/Math.max(.01,len)});
+   bouts.push({start:A.t,end:B.t,chase:committedRear?Math.max(.78,chase):chase,chaseYaw,committedRear,netPlant,hit:hit?.t??B.t,attack:!!attack,exit:!!exit,ux:(B.x-A.x)/Math.max(.01,len),uy:(B.y-A.y)/Math.max(.01,len)});
    if(hit&&(hit.h<1.85||rearFore))lead=count%2===0?dominant^1:dominant;else if(rearFore)lead=dominant;else if(side)lead=lat>0?1:0;else if(forward>.18&&count>1)lead=count%2===0?dominant^1:dominant;
    for(let k=0;k<count;k++){
     let end=A.t+dt*(k+1)/count,q=sample(end),before=sample(Math.max(A.t,end-.10)),future=sample(Math.min(B.t,end+.055)),dx=future.x-before.x,dy=future.y-before.y,mag=Math.hypot(dx,dy)||1,ux=dx/mag,uy=dy/mag;
@@ -237,7 +241,7 @@ function prepareRally(r){
     const plant=terminal&&hit&&j===dominant&&hit.h<1.85,rearPlant=terminal&&rearFore&&j===dominant;
     // Chassé: the lead foot opens, the trailing foot closes but never passes.
     // Backward movement rotates both feet only moderately; torso rotates independently.
-    let chasePhase=smooth((end-A.t)/.20)*(1-smooth((end-(hit?.t??B.t)+.32)/.32)),turn=mix(SmashMotionClips.direction(forwardLocal,sideLocal),chaseYaw,chase*chasePhase),rx=-Math.sin(turn)*front,ry=Math.cos(turn)*front,width=(rearFore?.19:lateral?.23:.195)*scale;
+    let chasePhase=smooth((end-A.t)/.20)*(committedRear?1:1-smooth((end-(hit?.t??B.t)+.32)/.32)),turn=mix(SmashMotionClips.direction(forwardLocal,sideLocal),chaseYaw,(committedRear?Math.max(.78,chase):chase)*chasePhase),rx=-Math.sin(turn)*front,ry=Math.cos(turn)*front,width=(rearFore?.19:lateral?.23:.195)*scale;
     let pred=sample(Math.min(B.t,end+(long?.10:.085)));let to={x:pred.x+ux*advance+rx*sign*width,y:pred.y+uy*advance+ry*sign*width};
     if(rearFore){const stagger=sign*(rearPlant?.15:.09);to.x-=Math.cos(turn)*front*stagger;to.y-=Math.sin(turn)*front*stagger;}
     if(plant){const body=sample(Math.min(time,hit.t)),dx=hit.x-body.x,dy=hit.y-body.y,mag=Math.hypot(dx,dy)||1,reach=netPlant?cl(mag*.60,.33,.58)*scale:cl(mag*.45,.26,.52);to={x:body.x+dx/mag*reach+rx*.09*hand,y:body.y+dy/mag*reach+ry*.09*hand};turn=cl(Math.atan2(dy*front,dx*front),-1.35,1.35);end=Math.min(end,Math.max(A.t+.075,hit.t-.015));}
@@ -264,7 +268,7 @@ function scheduledFoot(plan,t,j){let tr=tracks.get(plan);if(!tr)return null;let 
 function motionFrame(plan,t){const tr=tracks.get(plan);if(!tr)return null;const T=cl(tr.offset+t,0,tr.duration),at=x=>tr.sample(cl(x,0,tr.duration));let vx=0,vy=0;for(const [d,w] of [[-.085,.12],[-.04,.23],[0,.30],[.04,.23],[.085,.12]]){const q=at(T+d);vx+=w*q.vx;vy+=w*q.vy;}const a=at(T-.07),b=at(T+.07),dt=Math.max(.02,b.t-a.t);return {vx,vy,ax:(b.vx-a.vx)/dt,ay:(b.vy-a.vy)/dt};}
 // Rally-global time prevents restarting envelopes at each shot.
 function technique(plan,t){const tr=tracks.get(plan);if(!tr)return null;const T=cl(tr.offset+t,0,tr.duration);let chase=0,yaw=0,lunge=0,attack=0,exit=0,lx=0,ly=0;
- for(const b of tr.bouts){if(T<b.start-.001||T>b.end+.24)continue;const u=smooth((T-b.start)/.28),v=1-smooth((T-(Math.min(b.end,b.hit)-.40))/.40),w=b.chase*u*v;if(w>chase){chase=w;yaw=b.chaseYaw;}
+ for(const b of tr.bouts){if(T<b.start-.001||T>b.end+.24)continue;const u=smooth((T-b.start)/.28),v=b.committedRear?1-smooth((T-b.hit-.10)/.25):1-smooth((T-(Math.min(b.end,b.hit)-.40))/.40),w=b.chase*u*v;if(w>chase){chase=w;yaw=b.chaseYaw;}
   if(b.netPlant){const x=smooth((T-Math.max(b.start,b.hit-.31))/.24)*(1-smooth((T-b.hit)/.22));if(x>lunge){lunge=x;lx=b.ux;ly=b.uy;}}
   if(b.attack)attack=Math.max(attack,u*(1-smooth((T-b.end+.06)/.22)));
   if(b.exit)exit=Math.max(exit,u*(1-smooth((T-b.end+.06)/.22)));
@@ -329,8 +333,10 @@ function rawPose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest
 
 
  const technique=plan&&t>=0&&t<=e.duration?SmashFootwork.technique(plan,motionT):null;
- const chase=(technique?.chase||0)*(1-smooth(env/.84))*(1-specialEnv),lunge=(technique?.lunge||0)*(1-specialEnv),attack=(technique?.attack||0)*(1-smooth(env/.80))*(1-specialEnv),exit=(technique?.exit||0)*(1-specialEnv);
- if(chase>0){movingYaw=mix(movingYaw,technique.yaw,chase);if(chase>.32)mode='转身回追';}
+ const rearEvent=nextEvent?.actor===i&&nextEvent.contactGeometry?.rearChase?nextEvent:hit?.contactGeometry?.rearChase?hit:null;
+ const rearAge=rearEvent?(rearEvent===nextEvent?t-e.duration:dt):0,rearHold=rearEvent?smooth((rearAge+.46)/.26)*(1-smooth((rearAge-.14)/.26)):0;
+ const chase=Math.max((technique?.chase||0)*(1-smooth(env/.84)),rearHold)*(1-specialEnv),lunge=(technique?.lunge||0)*(1-specialEnv),attack=(technique?.attack||0)*(1-smooth(env/.80))*(1-specialEnv),exit=(technique?.exit||0)*(1-specialEnv);
+ if(chase>0){const rearYaw=rearEvent?Math.atan2(Math.sin(rearEvent.contactGeometry.yaw-(front===1?0:Math.PI)),Math.cos(rearEvent.contactGeometry.yaw-(front===1?0:Math.PI))):0,target=rearHold>0?rearYaw:(technique?.yaw||0);movingYaw+=Math.atan2(Math.sin(target-movingYaw),Math.cos(target-movingYaw))*chase;if(chase>.32)mode='转身回追';}
  const stepL=plan&&scheduledFoot(plan,motionT,-1),stepR=plan&&scheduledFoot(plan,motionT,1),clipL=SmashMotionClips.sample(stepL?.clip||'ready',stepL?.phase||0),clipR=SmashMotionClips.sample(stepR?.clip||'ready',stepR?.phase||0),clipDrop=(clipL.drop+clipR.drop)*.5,clipLean=(clipL.lean+clipR.lean)*.5,brakeClip=SmashMotionClips.sample('brake',braking);
  const shotClip=SmashMotionClips.sample(hit?.miss?'rescue':jump?'scissor':low?'lunge':'recovery',hit?cl((dt+M.pre)/(M.pre+M.post),0,1):0),splitClip=SmashMotionClips.sample('split',cl(t/Math.max(.05,plan?.readDelay||.10),0,1));
  const power=hit?.kind==='smash'&&!hit.miss&&!ac?.back,powerClip=SmashMotionClips.sample('powerSmash',hit?cl((dt+M.pre)/(M.pre+M.post),0,1):0);
@@ -354,9 +360,9 @@ function rawPose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest
  if(geometry&&Number.isFinite(geometry.yaw)){
   // Use the same impact yaw throughout the stroke envelope. Distinct hip and shoulder
   // preparation remain, but both converge smoothly to the committed contact geometry.
-  const impactLocal=angleDelta(base,geometry.yaw),u=dt<0?smooth((dt+M.pre)/M.pre):smooth(dt/M.post),outAngle=hit.ball.strokeEnvelope?.actualAngle??Math.atan2((hit.ball.to.y-hit.ball.from.y)*front*hand,Math.max(.1,Math.abs(hit.ball.to.x-hit.ball.from.x))),prepLocal=backMotion?impactLocal+hand*(geometry.strokeType==='overBack'?-.30:-.18):impactLocal-hand*M.wind*(ac?.aroundHead?.82:1),followLocal=backMotion?impactLocal*.30+hand*.18*cl(outAngle,-1,1):impactLocal+hand*(M.turn+.23*cl(outAngle,-1,1));
+  const impactLocal=angleDelta(base,geometry.yaw),u=dt<0?smooth((dt+M.pre)/M.pre):smooth(dt/M.post),outAngle=hit.ball.strokeEnvelope?.actualAngle??Math.atan2((hit.ball.to.y-hit.ball.from.y)*front*hand,Math.max(.1,Math.abs(hit.ball.to.x-hit.ball.from.x))),prepLocal=backMotion?impactLocal+hand*(geometry.strokeType==='overBack'?-.30:-.18):impactLocal-hand*M.wind*(ac?.aroundHead?.82:1),followLocal=backMotion?impactLocal*(geometry.rearChase?.83:.30)+hand*.18*cl(outAngle,-1,1):impactLocal+hand*(M.turn+.23*cl(outAngle,-1,1));
   const local=dt<0?prepLocal+angleDelta(prepLocal,impactLocal)*u:impactLocal+angleDelta(impactLocal,followLocal)*u;
-  theta=base+movingYaw*(1-env)+local*env;hipYaw=base+movingYaw*(1-env)+local*env*(1-.35*(1-align));
+  theta=base+movingYaw+angleDelta(movingYaw,local)*env;hipYaw=base+movingYaw+angleDelta(movingYaw,local)*env*(1-.35*(1-align));
  }
  // Shoulder/hip separation builds during the read and coil, then unwinds.
  const extraTurn=hand*((incPose?.turn||0)*cue*.70+(gesture?.turn||0)*loadWeight*.44);
@@ -364,9 +370,9 @@ function rawPose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest
  if(special?.type==='spin'&&dt<0){const turn=hand*2*Math.PI*smooth((dt+M.pre)/M.pre);hipYaw+=turn;theta+=turn;}
  // The trunk returns continuously to the locomotion pose after the arm follow-through.
  // Evaluate both adjacent own strokes so a short flight cannot cut recovery at an event boundary.
- let trunk=[];for(const [ev,age] of [[prevEvent,prevEvent?prevEvent.duration+t:0],[e,t],[nextEvent,nextEvent?t-e.duration:0]]){const g=ev?.contactGeometry;if(!ev||ev.actor!==i||!g?.back||!Number.isFinite(g.yaw)||age<0)continue;const isRear=g.strokeType==='overBack',span=isRear?.58:.38,weight=(1-smooth(age/span));if(weight>0)trunk.push({g,ev,age,weight,span});}
+ let trunk=[];for(const [ev,age] of [[prevEvent,prevEvent?prevEvent.duration+t:0],[e,t],[nextEvent,nextEvent?t-e.duration:0]]){const g=ev?.contactGeometry;if(!ev||ev.actor!==i||!g?.back||!Number.isFinite(g.yaw)||age<0)continue;const isRear=g.strokeType==='overBack',span=g.rearChase?.70:isRear?.58:.38,weight=(1-smooth(age/span));if(weight>0)trunk.push({g,ev,age,weight,span});}
  trunk.sort((a,b)=>b.weight-a.weight);const tail=trunk[0];
- if(tail){const {g,ev,age,weight,span}=tail,impactLocal=angleDelta(base,g.yaw),out=Smash.ballVelocity(ev.ball,0),outSide=cl(out.y*front*hand/Math.max(1,Math.abs(out.x)),-1,1),release=smooth(age/Math.min(.18,span*.45)),follow=impactLocal*(1-(g.strokeType==='overBack'?.30:.48)*release)+hand*.14*outSide*release;
+ if(tail){const {g,ev,age,weight,span}=tail,impactLocal=angleDelta(base,g.yaw),out=Smash.ballVelocity(ev.ball,0),outSide=cl(out.y*front*hand/Math.max(1,Math.abs(out.x)),-1,1),release=smooth(age/Math.min(.18,span*.45)),follow=impactLocal*(1-(g.rearChase?.14:g.strokeType==='overBack'?.30:.48)*release)+hand*.14*outSide*release;
   const influence=weight*(hit===ev?1:1-env);theta+=angleDelta(theta,base+mix(movingYaw,follow,weight))*influence;hipYaw+=angleDelta(hipYaw,base+mix(movingYaw,follow,weight*.88))*influence;
  }
  let f=pt(Math.cos(theta),Math.sin(theta),0),right=pt(-f.y*hand,f.x*hand,0),hf=pt(Math.cos(hipYaw),Math.sin(hipYaw),0),hr=pt(-hf.y,hf.x,0),fx=f.x,fy=f.y,rx=right.x,ry=right.y;

@@ -133,6 +133,36 @@ function contactGeometry(root,q,side,m,vel=pt(0,0),prepTime=.28,memory=null){
  }
  return {...best.g,strokeSelection:best.selection};
 }
+// V16.8: carry observed rearward/backhand running history through the actual
+// contact. A stopped pelvis does not imply a net-facing torso. Geometry remains
+// authoritative; never extend the arm or override a feasible return with a miss.
+function rearChaseGeometry(g,root,q,side,m,vel,nodes,now,origin){
+ const f=side===0?1:-1,hand=m.hand??1,base=side===0?0:Math.PI,scale=m.body?.scale??1;
+ const rear=(origin.x-root.x)*f,sideTravel=(root.y-origin.y)*f*hand,backZone=(q.y-origin.y)*f*hand;
+ if(rear<1.12*scale||backZone>-.55*scale||sideTravel>.12*scale||q.z<.78||Math.abs(q.x-6.7)<3.0)return g;
+ const early=nodes.find(n=>n[0]>=now-.46)||nodes[0],dt=Math.max(.04,now-early[0]),dx=(root.x-early[1])*f,dy=(root.y-early[2])*f*hand;
+ const recent=nodes.filter(n=>n[0]>=now-.46),peak=recent.reduce((v,n)=>Math.max(v,-n[3]*f),Math.max(0,-vel.x*f));
+ if(dx>-.36*scale||peak<2.15||(-dx/dt<1.05&&-vel.x*f<1.0)||dy>.20*scale)return g;
+ const wrap=x=>Math.atan2(Math.sin(x),Math.cos(x));
+ const yawLocal=-cl(Math.PI-Math.atan2(Math.abs(dy),Math.max(.12,-dx)),1.90,2.68),target=yawLocal;
+ // A prepared overhead forehand must not be turned into a backhand just
+ // because it was reached by a rearward run. Allow an actual grip change only
+ // in a late cross-body reach; otherwise keep the original stroke.
+ const contactLat=(q.y-root.y)*f*hand/scale,contactFwd=(q.x-root.x)*f/scale;
+ if(!g.back&&!(contactLat<-.30&&contactFwd<.06&&peak>3.0&&-dx/dt>2.0))return g;
+ const type=q.z>1.90?'overBack':q.z<1.35?'lowBack':'back';
+ const natural=buildContactGeometry(root,q,side,m,vel,type),local=wrap(natural.yaw-base)*hand;
+ // A safe geometric fallback leaves the original stroke unchanged when a
+ // rear-facing grip cannot reach the shuttle. No forced returns or extra reach.
+ for(const fraction of [1,.85,.70,.55]){
+  const desired=local+wrap(target-local)*fraction;if(Math.abs(desired)<1.62)continue;
+  const next=buildContactGeometry(root,q,side,m,vel,type,(desired-local)*hand);
+  if(!next.feasible||next.extension>Math.min(1.002,Math.max(.96,g.extension+.10)))continue;
+  const ax=q.x-next.shoulder.x,ay=q.y-next.shoulder.y,az=q.z-next.shoulder.z,alen=Math.max(.10,Math.hypot(ax,ay,az));
+  return {...next,rearChase:true,chaseYaw:base+hand*target,strokeSelection:{...g.strokeSelection,changed:type!==g.strokeType,original:g.strokeSelection?.original??g.strokeType,approachYaw:base+hand*target,turnDebt:cl(Math.abs(wrap(target-desired))/.9,0,1),armSide:(-ax*Math.sin(next.yaw)+ay*Math.cos(next.yaw))*hand/alen,armFront:(ax*Math.cos(next.yaw)+ay*Math.sin(next.yaw))/alen,armElevation:Math.atan2(az,Math.hypot(ax,ay))}};
+ }
+ return g;
+}
 // Impact stringbed orientation follows the velocity-change direction, subject to
 // the shoulder-arm-racket kinematic chain. This is a pose model, not a collision-force solver.
 function impactPose(g,q,vin,vout,B=BODY){
@@ -222,7 +252,7 @@ function pathState(plan,t){if(plan.model===5){const a=plan.nodes;let lo=0,hi=a.l
 }
 function pathPos(plan,t){return pathState(plan,t).pos;}
 
-Object.assign(P,{fatigueScale,athletic,mobility,moveTime,travel,motionStart,motionShape,motionPlan,approachTime,recoveryPlan,steerVelocity,pathState,pathPos,BODY,bodyFor,strokeClass,contactGeometry,impactPose,emergencyRescue,rescueGeometry,SPECIAL_RESCUE});
+Object.assign(P,{fatigueScale,athletic,mobility,moveTime,travel,motionStart,motionShape,motionPlan,approachTime,recoveryPlan,steerVelocity,pathState,pathPos,BODY,bodyFor,strokeClass,contactGeometry,rearChaseGeometry,impactPose,emergencyRescue,rescueGeometry,SPECIAL_RESCUE});
 })(globalThis.SmashParts ||= {});
 
 
@@ -560,7 +590,7 @@ function intercept(b,pos,p,f,side,incoming,serve=false,vel=pt(0,0),context={}){
   const limit=rescueReach(m,q,p,incoming);
   // A visible attempt is not a successful contact. Keep the best near-miss for
   // animation, without altering scores or increasing racket reach.
-  let geometry=P.contactGeometry(x,q,side,m,v,Math.max(0,now-Math.max(react,restUntil)),strokeMemory(last,(context.time||0)+now));const normalFeasible=gap<=limit+.16&&geometry.feasible;
+  let geometry=P.contactGeometry(x,q,side,m,v,Math.max(0,now-Math.max(react,restUntil)),strokeMemory(last,(context.time||0)+now));if(geometry.feasible)geometry=P.rearChaseGeometry(geometry,x,q,side,m,v,nodes,now,pos);const normalFeasible=gap<=limit+.16&&geometry.feasible;
   if(gap>limit+.26||(!geometry.feasible&&q.z>.73*m.body.scale)){const excess=Math.max(gap-limit,-geometry.margin);if(excess<closest&&excess<.68){closest=excess;reachAttempt={t:now,q:{...q},foot:{...x},back:(q.y-x.y)*(side===0?1:-1)*m.hand<-.15};}return;}
   // Save attempts are a last resort; avoid wasting a good later overhead contact.
   if(rescue&&!quick&&now<contactTime-.11&&q.z>1.35&&forecast.b.T-now>.22)return;
