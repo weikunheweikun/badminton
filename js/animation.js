@@ -161,6 +161,10 @@ globalThis.SmashMotionClips=(()=>{
   travelStride:[[0,.052,.24,.075,0],[.18,.04,.28,.11,.48],[.43,.022,.30,.14,1],[.70,.048,.28,.10,.70],[.90,.085,.22,.05,.10],[1,.095,.20,.035,0]],
   plantLunge:[[0,.045,.20,.05,0],[.25,.06,.24,.10,.55],[.55,.10,.28,.14,1],[.82,.17,.24,.15,.24],[1,.20,.20,.12,0]],
   pushOff:[[0,.14,.20,.04,0],[.24,.095,.20,.075,.40],[.56,.035,.19,.12,1],[.85,.035,.15,.06,.30],[1,.06,.12,.035,0]],
+  chaseRun:[[0,.028,.80,.055,0],[.22,.045,.95,.10,.68],[.51,.024,1,.13,1],[.79,.048,.90,.08,.52],[1,.028,.72,.035,0]],
+  attackStep:[[0,.028,.10,.035,0],[.20,.052,.16,.09,.58],[.48,.025,.20,.13,1],[.80,.053,.14,.08,.48],[1,.028,.10,.035,0]],
+  netLunge:[[0,.028,.12,.035,0],[.25,.05,.24,.08,.58],[.55,.085,.36,.13,1],[.82,.14,.30,.14,.30],[1,.028,.20,.035,0]],
+  lungeExit:[[0,.028,.20,.035,0],[.20,.075,.25,.06,.34],[.50,.038,.20,.11,1],[.83,.035,.12,.06,.38],[1,.028,.08,.035,0]],
   recovery:[[0,.09,.27,.02,0],[.35,.055,.20,.055,.8],[.65,.025,.16,.07,1],[1,.035,.08,.035,0]],
   rescue:[[0,.025,.28,.03,0],[.33,.09,.40,.09,.65],[.58,.18,.50,.16,1],[.81,.13,.35,.10,.40],[1,.045,.18,.035,0]]
  };
@@ -201,13 +205,13 @@ const tracks=new WeakMap(),prepared=new WeakSet();
 function prepareRally(r){
  if(!r?.events?.length||!r.events.every(e=>e.plans?.length===2)||prepared.has(r))return;prepared.add(r);SmashRescues.prepare(r);SmashStrokes.prepareWindows(r);
  for(let i=0;i<2;i++){
-  const front=(i^r.ends)===0?1:-1,body=SmashParts.bodyFor(r.bodyProfiles?.[i]),hand=body.hand,scale=body.scale,dominant=hand===1?1:0,samples=[],contacts=[];let distance=0,time=0,last=null;
-  for(const e of r.events){let p=e.plans[i];if(e.actor===i&&e.n>1)contacts.push({t:time,x:e.ball.from.x,y:e.ball.from.y,h:e.ball.h});for(let k=0,n=Math.max(1,Math.ceil(e.duration/.02));k<=n;k++){if(k===0&&samples.length)continue;let t=e.duration*k/n,q=Smash.pathState(p,t),pos=q.pos;if(last)distance+=Math.hypot(pos.x-last.x,pos.y-last.y);samples.push({t:time+t,d:distance,x:pos.x,y:pos.y,vx:q.vel.x,vy:q.vel.y});last=pos;}time+=e.duration;}
-  const first=samples[0],stance=(q,j)=>({x:q.x-.015*front,y:q.y+(j===0?-1:1)*front*.26*scale}),feet=[stance(first,0),stance(first,1)],initial=feet.map(q=>({...q})),steps=[[],[]];let lead=dominant;
+  const front=(i^r.ends)===0?1:-1,body=SmashParts.bodyFor(r.bodyProfiles?.[i]),hand=body.hand,scale=body.scale,dominant=hand===1?1:0,samples=[],contacts=[],ownShots=[],bouts=[];let distance=0,time=0,last=null;
+  for(const e of r.events){let p=e.plans[i];if(e.actor===i){const c={t:time,x:e.ball.from.x,y:e.ball.from.y,h:e.ball.h,kind:e.kind};ownShots.push(c);if(e.n>1)contacts.push(c);}for(let k=0,n=Math.max(1,Math.ceil(e.duration/.02));k<=n;k++){if(k===0&&samples.length)continue;let t=e.duration*k/n,q=Smash.pathState(p,t),pos=q.pos;if(last)distance+=Math.hypot(pos.x-last.x,pos.y-last.y);samples.push({t:time+t,d:distance,x:pos.x,y:pos.y,vx:q.vel.x,vy:q.vel.y});last=pos;}time+=e.duration;}
+  const first=samples[0],stance=(q,j)=>({x:q.x-.015*front,y:q.y+(j===0?-1:1)*front*.26*scale,yaw:0}),feet=[stance(first,0),stance(first,1)],initial=feet.map(q=>({...q})),steps=[[],[]];let lead=dominant;
   function sample(t){let lo=0,hi=samples.length-1;while(hi-lo>1){let m=(lo+hi)>>1;if(samples[m].t<t)lo=m;else hi=m;}let a=samples[lo],b=samples[hi],u=cl((t-a.t)/Math.max(.00001,b.t-a.t),0,1);return {t:mix(a.t,b.t,u),x:mix(a.x,b.x,u),y:mix(a.y,b.y,u),vx:mix(a.vx,b.vx,u),vy:mix(a.vy,b.vy,u),d:mix(a.d,b.d,u)};}
   function add(j,start,end,to,lift,clip="recovery"){let from=feet[j];const prev=steps[j].at(-1)?.end??0;start=Math.max(start,prev);let d=Math.hypot(to.x-from.x,to.y-from.y);
    // Start a long swing earlier if the same foot has already finished its support phase.
-   start=Math.max(prev,0,Math.min(start,end-d/7.8));if(end-start<.065)return;let max=10.2*(end-start)/1.5;if(d>max){let f=max/d;to={x:mix(from.x,to.x,f),y:mix(from.y,to.y,f)};}steps[j].push({start,end,from,to,lift,clip});feet[j]=to;}
+   start=Math.max(prev,0,Math.min(start,end-d/7.8));if(end-start<.065)return;let max=10.2*(end-start)/1.5;if(d>max){let f=max/d;to={...to,x:mix(from.x,to.x,f),y:mix(from.y,to.y,f)};}to={...to,yaw:to.yaw??0};steps[j].push({start,end,from,to,lift,clip});feet[j]=to;}
   function bout(a,b,stop){const A=samples[a],B=samples[b],len=B.d-A.d,dt=B.t-A.t;if(len<.055||dt<.06)return;
    // Timed contacts, not a distance-only gait clock: begin swing promptly,
    // use a short elastic flight, then plant through the next footfall.
@@ -215,6 +219,14 @@ function prepareRally(r){
    const count=Math.max(1,Math.min(Math.max(1,Math.floor(dt/.115)),Math.max(Math.ceil(len/(stride*.84)),Math.ceil(dt/(long?.26:.27)))));
    let lastEnd=A.t,lat=(B.y-A.y)*front,forward=(B.x-A.x)*front,side=Math.abs(lat)>Math.abs(forward)*.90;
    const hit=contacts.find(c=>c.t>=A.t+.06&&c.t<=B.t+.14&&Math.abs(c.t-B.t)<.24);
+   // Turn-and-run only on a long, fast rearward chase; retain normal overhead shuffles.
+   const rearDist=-forward,turnSide=Math.abs(lat)>.32?Math.sign(lat):hand;
+   const chase=smooth((rearDist-1.10)/.90)*smooth((meanSpeed-2.05)/1.30)*smooth((rearDist/Math.max(.01,len)-.48)/.35);
+   const chaseYaw=turnSide*cl(Math.PI-Math.atan2(Math.abs(lat),Math.max(.01,rearDist)),1.60,2.68);
+   const previous=ownShots.filter(c=>c.t<=A.t+.04).at(-1),attack=previous&&['smash','half','kill'].includes(previous.kind)&&A.t-previous.t<.85&&forward>.30;
+   const netPlant=!!(hit&&hit.h<1.85&&Math.abs(hit.x-6.7)<2.7&&forward>.30&&len>.45);
+   const prevLunge=contacts.filter(c=>c.t<=A.t+.05).at(-1),exit=prevLunge&&prevLunge.h<1.85&&A.t-prevLunge.t<.38&&forward<-.12;
+   bouts.push({start:A.t,end:B.t,chase,chaseYaw,netPlant,hit:hit?.t??B.t,attack:!!attack,exit:!!exit,ux:(B.x-A.x)/Math.max(.01,len),uy:(B.y-A.y)/Math.max(.01,len)});
    if(hit&&(hit.h<1.85||rearFore))lead=count%2===0?dominant^1:dominant;else if(rearFore)lead=dominant;else if(side)lead=lat>0?1:0;else if(forward>.18&&count>1)lead=count%2===0?dominant^1:dominant;
    for(let k=0;k<count;k++){
     let end=A.t+dt*(k+1)/count,q=sample(end),before=sample(Math.max(A.t,end-.10)),future=sample(Math.min(B.t,end+.055)),dx=future.x-before.x,dy=future.y-before.y,mag=Math.hypot(dx,dy)||1,ux=dx/mag,uy=dy/mag;
@@ -224,12 +236,12 @@ function prepareRally(r){
     const plant=terminal&&hit&&j===dominant&&hit.h<1.85,rearPlant=terminal&&rearFore&&j===dominant;
     // Chassé: the lead foot opens, the trailing foot closes but never passes.
     // Backward movement rotates both feet only moderately; torso rotates independently.
-    let turn=SmashMotionClips.direction(forwardLocal,sideLocal),rx=-Math.sin(turn)*front,ry=Math.cos(turn)*front,width=(rearFore?.19:lateral?.23:.195)*scale;
+    let chasePhase=smooth((end-A.t)/.20)*(1-smooth((end-(hit?.t??B.t)+.32)/.32)),turn=mix(SmashMotionClips.direction(forwardLocal,sideLocal),chaseYaw,chase*chasePhase),rx=-Math.sin(turn)*front,ry=Math.cos(turn)*front,width=(rearFore?.19:lateral?.23:.195)*scale;
     let pred=sample(Math.min(B.t,end+(long?.10:.085)));let to={x:pred.x+ux*advance+rx*sign*width,y:pred.y+uy*advance+ry*sign*width};
     if(rearFore){const stagger=sign*(rearPlant?.15:.09);to.x-=Math.cos(turn)*front*stagger;to.y-=Math.sin(turn)*front*stagger;}
-    if(plant){const body=sample(Math.min(time,hit.t)),dx=hit.x-body.x,dy=hit.y-body.y,mag=Math.hypot(dx,dy)||1,reach=cl(mag*.45,.26,.52);to={x:body.x+dx/mag*reach+rx*.09*hand,y:body.y+dy/mag*reach+ry*.09*hand};end=Math.min(end,Math.max(A.t+.075,hit.t-.015));}
-    {let other=feet[j^1],separation=sign*((to.x-other.x)*rx+(to.y-other.y)*ry);if(separation<.15){to.x+=rx*sign*(.15-separation);to.y+=ry*sign*(.15-separation);}}
-    let start=Math.max(A.t,lastEnd-(long?.13:.075),end-(long?.31:.27)),clip=plant?'plantLunge':rearPlant?'rearForePlant':rearFore?'rearForeLong':long&&!lateral&&forwardLocal>-.25?'travelStride':k===0&&Math.hypot(A.vx,A.vy)<.65?'pushOff':SmashMotionClips.gait(forwardLocal,sideLocal,pace);add(j,start,end,to,plant?.135:rearFore?.125:lateral?.105:long?.16:.125,clip);lead=j^1;lastEnd=end;
+    if(plant){const body=sample(Math.min(time,hit.t)),dx=hit.x-body.x,dy=hit.y-body.y,mag=Math.hypot(dx,dy)||1,reach=netPlant?cl(mag*.60,.33,.58)*scale:cl(mag*.45,.26,.52);to={x:body.x+dx/mag*reach+rx*.09*hand,y:body.y+dy/mag*reach+ry*.09*hand};turn=cl(Math.atan2(dy*front,dx*front),-1.35,1.35);end=Math.min(end,Math.max(A.t+.075,hit.t-.015));}
+    {let other=feet[j^1],separation=sign*((to.x-other.x)*rx+(to.y-other.y)*ry);if(separation<.15&&chase*chasePhase<.45){to.x+=rx*sign*(.15-separation);to.y+=ry*sign*(.15-separation);}}
+    let start=Math.max(A.t,lastEnd-(long?.13:.075),end-(long?.31:.27)),clip=plant?(netPlant?'netLunge':'plantLunge'):chase*chasePhase>.30?'chaseRun':attack?'attackStep':exit?'lungeExit':rearPlant?'rearForePlant':rearFore?'rearForeLong':long&&!lateral&&forwardLocal>-.25?'travelStride':k===0&&Math.hypot(A.vx,A.vy)<.65?'pushOff':SmashMotionClips.gait(forwardLocal,sideLocal,pace);add(j,start,end,{...to,yaw:turn},plant?.135:chase*chasePhase>.30?.16:rearFore?.125:lateral?.105:long?.16:.125,clip);lead=j^1;lastEnd=end;
    }
    // Re-establish a ready base if time permits; both feet can close in turn.
    if(stop-B.t>.14){let end=Math.min(stop,B.t+.22),j=lead,to=stance(B,j);if(Math.hypot(to.x-feet[j].x,to.y-feet[j].y)>.12){add(j,B.t,end,to,.075);lead^=1;}
@@ -244,12 +256,19 @@ function prepareRally(r){
    if(k>begin+5&&samples[k].t-samples[begin].t>.22){let old=sample(q.t-.11),m=Math.hypot(old.vx,old.vy);if(v>.55&&m>.65&&(q.vx*old.vx+q.vy*old.vy)/(v*m)<-.10){bout(begin,k,q.t);begin=k;}}
   }
   bout(begin,samples.length-1,time);
-  let offset=0;for(const e of r.events){tracks.set(e.plans[i],{initial,steps,offset,sample,duration:time});offset+=e.duration;}
+  let offset=0;for(const e of r.events){tracks.set(e.plans[i],{initial,steps,offset,sample,bouts,duration:time});offset+=e.duration;}
  }
 }
-function scheduledFoot(plan,t,j){let tr=tracks.get(plan);if(!tr)return null;let i=j===-1?0:1,T=t+tr.offset,steps=tr.steps[i],lo=0,hi=steps.length;while(lo<hi){let m=(lo+hi)>>1;if(steps[m].end<=T)lo=m+1;else hi=m;}let step=steps[lo];if(!step||T<step.start){let q=lo?steps[lo-1].to:tr.initial[i];return {...q,lift:0,phase:0,clip:"ready"};}let u=cl((T-step.start)/(step.end-step.start),0,1),v=u*u*(3-2*u),clip=step.clip||"recovery";return {x:mix(step.from.x,step.to.x,v),y:mix(step.from.y,step.to.y,v),lift:SmashMotionClips.sample(clip,u).lift*step.lift,phase:u,clip};}
+function scheduledFoot(plan,t,j){let tr=tracks.get(plan);if(!tr)return null;let i=j===-1?0:1,T=t+tr.offset,steps=tr.steps[i],lo=0,hi=steps.length;while(lo<hi){let m=(lo+hi)>>1;if(steps[m].end<=T)lo=m+1;else hi=m;}let step=steps[lo];if(!step||T<step.start){let q=lo?steps[lo-1].to:tr.initial[i];return {...q,lift:0,phase:0,clip:"ready"};}let u=cl((T-step.start)/(step.end-step.start),0,1),v=u*u*(3-2*u),clip=step.clip||"recovery";return {x:mix(step.from.x,step.to.x,v),y:mix(step.from.y,step.to.y,v),yaw:(step.from.yaw??0)+Math.atan2(Math.sin((step.to.yaw??0)-(step.from.yaw??0)),Math.cos((step.to.yaw??0)-(step.from.yaw??0)))*v,lift:SmashMotionClips.sample(clip,u).lift*step.lift,phase:u,clip};}
 function motionFrame(plan,t){const tr=tracks.get(plan);if(!tr)return null;const T=cl(tr.offset+t,0,tr.duration),at=x=>tr.sample(cl(x,0,tr.duration));let vx=0,vy=0;for(const [d,w] of [[-.085,.12],[-.04,.23],[0,.30],[.04,.23],[.085,.12]]){const q=at(T+d);vx+=w*q.vx;vy+=w*q.vy;}const a=at(T-.07),b=at(T+.07),dt=Math.max(.02,b.t-a.t);return {vx,vy,ax:(b.vx-a.vx)/dt,ay:(b.vy-a.vy)/dt};}
-return {stepAnchor,gaitFoot,prepareRally,scheduledFoot,motionFrame};
+// Rally-global time prevents restarting envelopes at each shot.
+function technique(plan,t){const tr=tracks.get(plan);if(!tr)return null;const T=cl(tr.offset+t,0,tr.duration);let chase=0,yaw=0,lunge=0,attack=0,exit=0,lx=0,ly=0;
+ for(const b of tr.bouts){if(T<b.start-.001||T>b.end+.24)continue;const u=smooth((T-b.start)/.28),v=1-smooth((T-(Math.min(b.end,b.hit)-.40))/.40),w=b.chase*u*v;if(w>chase){chase=w;yaw=b.chaseYaw;}
+  if(b.netPlant){const x=smooth((T-Math.max(b.start,b.hit-.31))/.24)*(1-smooth((T-b.hit)/.22));if(x>lunge){lunge=x;lx=b.ux;ly=b.uy;}}
+  if(b.attack)attack=Math.max(attack,u*(1-smooth((T-b.end+.06)/.22)));
+  if(b.exit)exit=Math.max(exit,u*(1-smooth((T-b.end+.06)/.22)));
+ }return {chase,yaw,lunge,attack,exit,lx,ly};}
+return {stepAnchor,gaitFoot,prepareRally,scheduledFoot,motionFrame,technique};
 })();
 
 
@@ -273,13 +292,13 @@ globalThis.SmashGesture=(()=>{
  };
  function family(e,ac){if(!e||!ac)return null;if(ac.type==='serveFore'||ac.type==='serveBack')return ac.type;if(ac.type==='overBack')return 'overBack';if(ac.type==='jump'||ac.type==='overFore')return e.kind==='smash'?'smash':'overhead';if(e.kind==='block')return 'block';if(e.kind==='net')return 'net';if(e.kind==='kill')return 'kill';return poses[ac.type]?ac.type:'fore';}
  function ball(e,t,prev,next){if(!e)return null;if(t<0&&prev)return Smash.ballAt(prev.ball,cl(prev.duration+t,0,prev.duration));if(t>e.duration&&next)return Smash.ballAt(next.ball,cl(t-e.duration,0,next.duration));if(t<0)return pt(e.ball.from.x,e.ball.from.y,e.ball.h);return Smash.ballAt(e.ball,cl(t,0,e.duration));}
- function gaze(e,t,prev,next,head,f,axis,side,opponent){
+ function gaze(e,t,prev,next,head,f,axis,side,opponent,chase=0){
   // A short symmetric time filter follows the recorded shuttle, including across
   // stroke boundaries; a close shuttle cannot cause a 180-degree neck flip.
   let target=opponent;
   if(e){target=pt(0,0,0);for(const [d,w] of [[-.065,.20],[0,.50],[.065,.30]])target=V.add(target,V.mul(ball(e,t+d,prev,next),w));}
   if(!target)return {forward:f,up:axis,side};
-  const d=V.sub(target,head),along=V.dot(d,f),lateral=V.dot(d,side),horizontal=Math.hypot(d.x,d.y),weight=smooth(horizontal/.55),yaw=cl(Math.atan2(lateral,Math.max(.24,along)),-1.31,1.31)*weight,pitch=cl(Math.atan2(d.z,Math.max(.38,horizontal)),-.65,.78);
+  const d=V.sub(target,head),along=V.dot(d,f),lateral=V.dot(d,side),horizontal=Math.hypot(d.x,d.y),weight=smooth(horizontal/.55),yaw=cl(Math.atan2(lateral,Math.max(.24,along)),-1.31,1.31)*weight*(1-chase)+cl(Math.atan2(lateral,Math.max(.035,along)),-1.49,1.49)*weight*chase,pitch=cl(Math.atan2(d.z,Math.max(.38,horizontal)),-.65,.78);
   const planar=V.unit(V.add(V.mul(f,Math.cos(yaw)),V.mul(side,Math.sin(yaw)))),forward=V.unit(V.add(V.mul(planar,Math.cos(pitch)),pt(0,0,Math.sin(pitch)))),right=V.unit(pt(-planar.y,planar.x,0)),up=V.unit(pt(-planar.x*Math.sin(pitch),-planar.y*Math.sin(pitch),Math.cos(pitch)));
   return {forward,up,side:V.dot(right,side)<0?V.mul(right,-1):right};
  }
@@ -308,6 +327,9 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  if(state&&plan.model===5&&t>=0&&t<=e.duration){let speed=Math.hypot(state.vel.x,state.vel.y),old=S.pathState(plan,Math.max(0,motionT-.085)),future=S.pathState(plan,Math.min(e.duration,motionT+.06)),s0=Math.hypot(old.vel.x,old.vel.y),s1=Math.hypot(future.vel.x,future.vel.y);braking=cl((s0-s1)/2.5,0,1);if(braking>.35)mode='制动 / 蹬转';if(t<plan.readDelay&&i!==e.actor){split=Math.sin(Math.PI*cl(t/Math.max(.05,plan.readDelay),0,1));if(split>.25)mode='分腿垫步';}let dir={x:whole?.vx??(old.vel.x*.22+state.vel.x*.56+future.vel.x*.22),y:whole?.vy??(old.vel.y*.22+state.vel.y*.56+future.vel.y*.22)},mag=Math.hypot(dir.x,dir.y);movingYaw=smooth(mag/1.8)*yawForDir(dir.x*front/Math.max(.01,mag),dir.y*front/Math.max(.01,mag));}
 
 
+ const technique=plan&&t>=0&&t<=e.duration?SmashFootwork.technique(plan,motionT):null;
+ const chase=(technique?.chase||0)*(1-smooth(env/.84))*(1-specialEnv),lunge=(technique?.lunge||0)*(1-specialEnv),attack=(technique?.attack||0)*(1-smooth(env/.80))*(1-specialEnv),exit=(technique?.exit||0)*(1-specialEnv);
+ if(chase>0){movingYaw=mix(movingYaw,technique.yaw,chase);if(chase>.32)mode='转身回追';}
  const stepL=plan&&scheduledFoot(plan,motionT,-1),stepR=plan&&scheduledFoot(plan,motionT,1),clipL=SmashMotionClips.sample(stepL?.clip||'ready',stepL?.phase||0),clipR=SmashMotionClips.sample(stepR?.clip||'ready',stepR?.phase||0),clipDrop=(clipL.drop+clipR.drop)*.5,clipLean=(clipL.lean+clipR.lean)*.5,brakeClip=SmashMotionClips.sample('brake',braking);
  const shotClip=SmashMotionClips.sample(hit?.miss?'rescue':jump?'scissor':low?'lunge':'recovery',hit?cl((dt+M.pre)/(M.pre+M.post),0,1):0),splitClip=SmashMotionClips.sample('split',cl(t/Math.max(.05,plan?.readDelay||.10),0,1));
  const power=hit?.kind==='smash'&&!hit.miss,powerClip=SmashMotionClips.sample('powerSmash',hit?cl((dt+M.pre)/(M.pre+M.post),0,1):0);
@@ -352,10 +374,13 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  const jumpH=hit?.contactGeometry?.jumpHeight??.18,halfFlight=Math.sqrt(2*jumpH/9.81),jumpU=dt/Math.max(.06,halfFlight),jumpLift=jump?Math.max(0,jumpH*(1-jumpU*jumpU)):0;
  let air=jump?cl(jumpLift/Math.max(.01,jumpH),0,1):0,load=jump&&dt<-.15?.085*Math.sin(Math.PI*cl((dt+M.pre)/Math.max(.03,M.pre-.15),0,1)):jump&&dt>.22?.075*Math.sin(Math.PI*cl((dt-.22)/Math.max(.03,M.post-.22),0,1)):0;
  let reachLift=over&&contact?cl((contact.z-2.36-deltaZ)*.85,0,.40)*env:0,grounded=jumpLift<.012&&reachLift<.055&&split<.25,lift=Math.max(jumpLift,reachLift*(jump?0:1),.035*split*(1-env)),crouch=(low?(geometry?.crouch??(.27*cl((1.60-(contact?.z??.4))/1.20,0,1)))*env:0)+(power?powerClip.drop*env*(jump?.55:1):0)+load+.035*(1-env)*(1-run)+.025*split+brakeClip.drop*braking*.65+clipDrop*run*(1-env)+splitClip.drop*split*.45+shotClip.drop*env*.22;
+ const poseFree=(1-smooth(env/.95))*(1-specialEnv);
+ crouch+=scale*(.10*lunge+.045*attack+.025*exit)*poseFree;
  let extension=over&&contact&&!jump?cl((contact.z-2.40-deltaZ)*.25,0,.09)*env:0;
  let footDrop=0;if(state&&jumpLift<.012&&plan){for(const j of [-1,1]){let f0=scheduledFoot(plan,motionT,j);if(f0){let d0=Math.hypot(f0.x-p.x-hr.x*j*BODY.hipHalf,f0.y-p.y-hr.y*j*BODY.hipHalf);let limit=BODY.ankle+Math.sqrt(Math.max(.17,(BODY.thigh+BODY.shin-.009)**2-d0*d0));footDrop=Math.max(footDrop,cl(BODY.hip-crouch+extension-.045*run-limit,0,.20)*(1-smooth(f0.lift/.075))*(1-.70*align));}}}let hip=pt(p.x+ux*.045*run,p.y+uy*.045*run,BODY.hip+lift-crouch+extension-.045*run-footDrop),tilt=pt(ux*(clipLean*run-.055*braking)+fx*.045,uy*(clipLean*run-.055*braking)+fy*.045,0);
  // Estimated COM is stabilized relative to the actual support feet, while
  // a shared acceleration-driven trunk/pelvis movement provides anticipation.
+ if(technique){const w=poseFree;tilt=V.add(tilt,pt((technique.lx*.13*lunge+ux*(.085*attack+.045*chase-.045*exit))*w,(technique.ly*.13*lunge+uy*(.085*attack+.045*chase-.045*exit))*w,0));}
  if(whole){const ax=cl(whole.ax/16,-1,1),ay=cl(whole.ay/16,-1,1),w=(1-align)*(1-.55*env);tilt=V.add(tilt,pt(ax*.085*w,ay*.085*w,0));hip=V.add(hip,pt(ax*.025*w,ay*.025*w,0));}
  if(grounded&&stepL&&stepR){let wl=1-smooth(stepL.lift/.08),wr=1-smooth(stepR.lift/.08),sum=wl+wr;if(sum>.25){let support=pt((stepL.x*wl+stepR.x*wr)/sum,(stepL.y*wl+stepR.y*wr)/sum,0),com=pt(hip.x+tilt.x*.46,hip.y+tilt.y*.46,0),d=V.sub(support,com),k=.16*(1-align)*(1-.55*env)*(1-.55*run);hip=V.add(hip,pt(cl(d.x*k,-.07,.07),cl(d.y*k,-.07,.07),0));}}
  if(special?.type==='dive'){const d=V.unit(pt(contact.x-hit.start[hit.actor].x,contact.y-hit.start[hit.actor].y,0));hip.z=mix(hip.z,.42*scale,specialEnv*.88);tilt=blend(tilt,pt(d.x*.84,d.y*.84,0),specialEnv*.9);}
@@ -376,6 +401,8 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  const guardWeight=(1-env)*.62; // receiver holds racket forward
  readyWrist=blend(readyWrist,guard.wrist,guardWeight);readyAim=safeAim(readyAim,guard.aim,guardWeight);
  if(incPose&&cue>0){const v=localGrip(incPose.ready);readyWrist=blend(readyWrist,v.wrist,cue*.86);readyAim=safeAim(readyAim,v.aim,cue*.86);}
+ if(attack>0){const v=localGrip([.36,.17,-.16,.76,.10,.67]),w=attack*.75;readyWrist=blend(readyWrist,v.wrist,w);readyAim=safeAim(readyAim,v.aim,w);}
+ if(chase>0){const v=localGrip([.15,.26,-.39,.10,.15,.96]),w=chase*.70;readyWrist=blend(readyWrist,v.wrist,w);readyAim=safeAim(readyAim,v.aim,w);}
  const serveSetup=hit?.n===1&&dt<0?1-smooth(prepU/.45):0;
  if(idleServe>0||serveSetup>0){const v=localGrip((gesture&&serveSetup>0?gesture:SmashGesture.poses.serveFore).ready),w=Math.max(idleServe,serveSetup);readyWrist=blend(readyWrist,v.wrist,w);readyAim=safeAim(readyAim,v.aim,w);}
  let ready=V.add(readyWrist,V.mul(readyAim,BODY.racketCenter)),target=ready;
@@ -414,6 +441,9 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
   if(incPose&&cue>0){const a=incPose.free;free=blend(free,body(a[0],a[1],shoulder.z+a[2]),cue*.65);}
   if(gesture&&dt<0){const a=gesture.free;free=blend(free,body(a[0],a[1],shoulder.z+a[2]),loadWeight*.90);}
   if(run>0){const phase=stepL?.lift-stepR?.lift||0,weight=run*(1-env)*(1-cue)*.70;free=blend(free,body(.12-phase*.8,-.32,shoulder.z-.29+Math.abs(phase)*.25),weight);}
+  if(chase>0){const phase=cl(((stepL?.lift||0)-(stepR?.lift||0))*4,-.6,.6),v=body(.12+phase,-.25,shoulder.z-.30);free=blend(free,v,chase*.75);}
+  if(attack>0)free=blend(free,body(.18,-.30,shoulder.z-.26),attack*.50);
+  if(lunge>0)free=blend(free,body(-.30,-.36,shoulder.z-.18),lunge*poseFree*.65);
   if(idleServe>0||serveSetup>0)free=blend(free,body(.36,-.10,shoulder.z-.30),Math.max(idleServe,serveSetup));
   other=armIK(L,free,V.add(V.mul(right,-1),pt(0,0,-.65)),BODY.upperArm,BODY.forearm);
  }
@@ -436,7 +466,7 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  if(special?.type==='spin'&&dt<0){const pivot=pt(hip.x+hr.x*j*.20*scale-hf.x*j*.10,hip.y+hr.y*j*.20*scale-hf.y*j*.10,.045+.065*Math.sin(Math.PI*cl((dt+M.pre)/M.pre,0,1))*(j===hand?1:.4));ankle=blend(ankle,pivot,specialEnv*.85);}
  if(special?.type==='between'){const spread=pt(hip.x+hr.x*j*.32*scale,hip.y+hr.y*j*.32*scale,.045);ankle=blend(ankle,spread,specialEnv*.95);}
  if(special?.type==='dive'){const d=V.unit(pt(contact.x-hit.start[hit.actor].x,contact.y-hit.start[hit.actor].y,0)),trail=pt(hip.x-d.x*(j===hand?.49:.38)*scale+hr.x*j*.18*scale,hip.y-d.y*(j===hand?.49:.38)*scale+hr.y*j*.18*scale,.045+(j===hand?.10:.035)*specialEnv);ankle=blend(ankle,trail,specialEnv*.94);}
- if(impactBlend>0&&physical.elevation>0){ankle.z=Math.max(ankle.z,.045+physical.elevation*impactBlend*.95);}let h=V.add(hip,V.mul(hr,j*BODY.hipHalf));if(grounded&&!jump){const lateral=V.dot(V.sub(ankle,hip),hr)*j;const rear=smooth((-moveForward-.15)/.55),fix=cl((.075-lateral),0,.30)*Math.max(rear,smooth(Math.abs(moveSide)/.65))*(1-.55*env);ankle=V.add(ankle,V.mul(hr,j*fix));}if(grounded&&over&&env>.45){ankle.z=Math.max(ankle.z,cl(h.z-(BODY.thigh+BODY.shin-.015),.045,.085));let dz=h.z-ankle.z,maxGround=Math.sqrt(Math.max(.01,(BODY.thigh+BODY.shin-.005)**2-dz*dz)),delta=pt(ankle.x-h.x,ankle.y-h.y,0),len=V.len(delta);if(len>maxGround){ankle.x=h.x+delta.x*maxGround/len;ankle.y=h.y+delta.y*maxGround/len;}}// Enforce a feasible ankle BEFORE IK. If the previous plant is outside the
+ if(impactBlend>0&&physical.elevation>0){ankle.z=Math.max(ankle.z,.045+physical.elevation*impactBlend*.95);}let h=V.add(hip,V.mul(hr,j*BODY.hipHalf));if(grounded&&!jump){const lateral=V.dot(V.sub(ankle,hip),hr)*j;const rear=smooth((-moveForward-.15)/.55),fix=cl((.075-lateral),0,.30)*Math.max(rear,smooth(Math.abs(moveSide)/.65))*(1-.55*env)*(1-.85*chase);ankle=V.add(ankle,V.mul(hr,j*fix));}if(grounded&&over&&env>.45){ankle.z=Math.max(ankle.z,cl(h.z-(BODY.thigh+BODY.shin-.015),.045,.085));let dz=h.z-ankle.z,maxGround=Math.sqrt(Math.max(.01,(BODY.thigh+BODY.shin-.005)**2-dz*dz)),delta=pt(ankle.x-h.x,ankle.y-h.y,0),len=V.len(delta);if(len>maxGround){ankle.x=h.x+delta.x*maxGround/len;ankle.y=h.y+delta.y*maxGround/len;}}// Enforce a feasible ankle BEFORE IK. If the previous plant is outside the
  // moving pelvis envelope, treat it as a corrective swing, not a stretched leg.
  const floor=BODY.ankle,legLength=BODY.thigh+BODY.shin-.012;
  const minAnkle=Math.max(floor,h.z-legLength+.006);
@@ -444,10 +474,11 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  const dzLeg=h.z-ankle.z,groundReach=Math.sqrt(Math.max(.0001,legLength*legLength-dzLeg*dzLeg)),planar=pt(ankle.x-h.x,ankle.y-h.y,0),lenPlanar=V.len(planar);
  const maxStep=Math.min(groundReach,.56*scale);
  const softEdge=Math.max(.001,maxStep*.84);if(lenPlanar>softEdge){const excess=Math.max(0,lenPlanar-maxStep),span=Math.max(.001,maxStep-softEdge),safe=Math.min(maxStep,softEdge+span*Math.tanh((lenPlanar-softEdge)/span));ankle.x=h.x+planar.x*safe/lenPlanar;ankle.y=h.y+planar.y*safe/lenPlanar;if(!jump&&excess>.025){ankle.z+=Math.min(.095,excess*.28)*smooth(excess/.10);if(env<.45)mode='调整步 / 换脚';}}
- let kneePole=V.add(hf,V.mul(hr,j*.12)),leg=armIK(h,ankle,kneePole,BODY.thigh,BODY.shin);legs.push({h,knee:leg.elbow,ankle:leg.wrist});}
- if(jump&&env>.4)mode=jumpLift>.008?(power?'跳杀 · 腾空击球':'剪刀步 · 腾空击球'):(dt<0?'起跳准备':'落地缓冲');else if(power&&env>.42)mode=dt<-.065?'重杀 · 蓄力架拍':dt<.10?'重杀 · 蹬转下压':'重杀 · 随挥回位';if(special&&env>.32)mode=special.label+(dt>.10?' · 恢复重心':'');if(hit?.miss&&env>.25)mode='受压挥空';
- const head=V.add(shoulder,V.mul(axis,BODY.headOffset));const gaze=SmashGesture.gaze(e,t,prevEvent,nextEvent,head,f,axis,pt(-f.y,f.x,0),blend(idle?.opponent||pt(p.x+front*5,p.y,1.35),other.wrist,idleServe));let com=pt(0,0,0);const mass=(q,w)=>{com=V.add(com,V.mul(q,w));};mass(blend(hip,shoulder,.53),.49);mass(head,.08);for(const leg of legs){mass(blend(leg.h,leg.knee,.43),.10);mass(blend(leg.knee,leg.ankle,.43),.045);mass(leg.ankle,.015);}for(const [sh,limb] of [[R,arm],[L,other]]){mass(blend(sh,limb.elbow,.44),.027);mass(blend(limb.elbow,limb.wrist,.43),.022);mass(limb.wrist,.006);} // normalized mass sum = 1
- return {com,special:special?.type||null,body:BODY,hand,front,hip,shoulder,R,L,arm,other,racket,aim,legs,f,right,hr,hf,axis,head,gaze,contact,dt,ac,M,env,mode,yaw:theta,airborne:jumpLift>.008||.035*split*(1-env)>.009||lift>.06,impactNormal:kinetic?.normal||physical?.impact?.normal||null,impactBlend:kinetic?.weight??impactBlend,impactSpeed:kinetic?.speed??null,contactGap:contact?V.len(V.sub(contact,racket)):null};}
+ let foot=j===-1?stepL:stepR,footYaw=Number.isFinite(foot?.yaw)?base+foot.yaw:hipYaw,footWeight=(1-smooth(env/.85))*(1-specialEnv)*.82,footAngle=hipYaw+cl(angleDelta(hipYaw,footYaw),-1.10,1.10)*footWeight,footForward=pt(Math.cos(footAngle),Math.sin(footAngle),0);
+ let kneePole=V.add(V.unit(blend(hf,footForward,.55)),V.mul(hr,j*.12)),leg=armIK(h,ankle,kneePole,BODY.thigh,BODY.shin);legs.push({h,knee:leg.elbow,ankle:leg.wrist,forward:footForward});}
+ if(attack>.30&&env<.35)mode='进攻衔接 / 前压';if(exit>.30&&env<.35)mode='跨步蹬地回位';if(lunge>.45&&env<.65)mode='前场制动跨步';if(chase>.32&&env<.35)mode='转身回追';if(jump&&env>.4)mode=jumpLift>.008?(power?'跳杀 · 腾空击球':'剪刀步 · 腾空击球'):(dt<0?'起跳准备':'落地缓冲');else if(power&&env>.42)mode=dt<-.065?'重杀 · 蓄力架拍':dt<.10?'重杀 · 蹬转下压':'重杀 · 随挥回位';if(special&&env>.32)mode=special.label+(dt>.10?' · 恢复重心':'');if(hit?.miss&&env>.25)mode='受压挥空';
+ const head=V.add(shoulder,V.mul(axis,BODY.headOffset));const gaze=SmashGesture.gaze(e,t,prevEvent,nextEvent,head,f,axis,pt(-f.y,f.x,0),blend(idle?.opponent||pt(p.x+front*5,p.y,1.35),other.wrist,idleServe),chase);let com=pt(0,0,0);const mass=(q,w)=>{com=V.add(com,V.mul(q,w));};mass(blend(hip,shoulder,.53),.49);mass(head,.08);for(const leg of legs){mass(blend(leg.h,leg.knee,.43),.10);mass(blend(leg.knee,leg.ankle,.43),.045);mass(leg.ankle,.015);}for(const [sh,limb] of [[R,arm],[L,other]]){mass(blend(sh,limb.elbow,.44),.027);mass(blend(limb.elbow,limb.wrist,.43),.022);mass(limb.wrist,.006);} // normalized mass sum = 1
+ return {com,technique:{chase,lunge,attack,exit},special:special?.type||null,body:BODY,hand,front,hip,shoulder,R,L,arm,other,racket,aim,legs,f,right,hr,hf,axis,head,gaze,contact,dt,ac,M,env,mode,yaw:theta,airborne:jumpLift>.008||.035*split*(1-env)>.009||lift>.06,impactNormal:kinetic?.normal||physical?.impact?.normal||null,impactBlend:kinetic?.weight??impactBlend,impactSpeed:kinetic?.speed??null,contactGap:contact?V.len(V.sub(contact,racket)):null};}
 return {pose};
 })();
 
@@ -549,7 +580,7 @@ const ringAt=(center,lateral,depth,n=12)=>Array.from({length:n},(_,j)=>{let thet
 function shell(rings,centers,paint){for(let k=0;k<rings.length-1;k++)for(let j=0;j<rings[k].length;j++){let n=(j+1)%rings[k].length,ps=[rings[k][j],rings[k][n],rings[k+1][n],rings[k+1][j]],mid=average(ps),center=blend(centers[k],centers[k+1],.5),rad=V.sub(mid,center);let normal=cross(V.sub(ps[1],ps[0]),V.sub(ps[3],ps[0]));if(V.dot(normal,rad)<0)normal=V.mul(normal,-1);if(V.dot(normal,V.sub(camera,mid))<=0)continue;let col=paint(k,j,mid,rad);surface(ps,col,col,.55)}}
 const shade=(hex,k)=>{let n=parseInt(hex.slice(1),16);return '#'+[n>>16&255,n>>8&255,n&255].map(v=>Math.round(Math.max(0,Math.min(255,v*k))).toString(16).padStart(2,'0')).join('')};
 ellipse(p3(a.com||p),foot.s*.37,foot.s*.12,'#142e2870');
-for(let {h,knee,ankle} of legs){let hem=blend(h,knee,.58);bone(h,hem,dark[i],.132);bone(hem,knee,skin,.080);bone(knee,ankle,skin,.071);dot(knee,.041,.041,skin);let sock=blend(knee,ankle,.82);bone(sock,ankle,'#e5e7dc',.10);let toe=V.add(ankle,V.mul(a.hf,.16*hs));bone(ankle,toe,'#edf0e7',.12);bone(V.add(ankle,pt(0,0,-.035*hs)),V.add(toe,pt(0,0,-.035*hs)),'#53625d',.035)}
+for(let {h,knee,ankle,forward} of legs){let hem=blend(h,knee,.58);bone(h,hem,dark[i],.132);bone(hem,knee,skin,.080);bone(knee,ankle,skin,.071);dot(knee,.041,.041,skin);let sock=blend(knee,ankle,.82);bone(sock,ankle,'#e5e7dc',.10);let toe=V.add(ankle,V.mul(forward||a.hf,.16*hs));bone(ankle,toe,'#edf0e7',.12);bone(V.add(ankle,pt(0,0,-.035*hs)),V.add(toe,pt(0,0,-.035*hs)),'#53625d',.035)}
 const torsoCenters=[hip,blend(hip,shoulder,.25),blend(hip,shoulder,.65),shoulder,V.add(shoulder,V.mul(axis,.055*hs))];
 const torsoRings=torsoCenters.map((v,k)=>ringAt(v,[.158,.120,.148,.173,.100][k],[.086,.078,.093,.080,.052][k]));
 shell(torsoRings,torsoCenters,(k,j,mid,rad)=>{let facing=V.dot(V.unit(rad),fw),edge=Math.abs(V.dot(V.unit(rad),side)),col=k===0?dark[i]:shirts[i];return shade(col,(facing<-.2?.94:1.015)-.065*edge)});
