@@ -74,10 +74,10 @@ function strokeClass(root,q,side,m){
  const back=lateral<-.18;
  return q.z<1.35?(back?'lowBack':'lowFore'):(back?'back':'fore');
 }
-function contactGeometry(root,q,side,m,vel=pt(0,0)){
+function buildContactGeometry(root,q,side,m,vel=pt(0,0),strokeType=strokeClass(root,q,side,m),yawAdjust=0){
  const B=m.body||BODY,hand=m.hand??1,scale=B.scale??1,deltaZ=B.heightDelta??0;
- const forward=side===0?1:-1,dx=q.x-root.x,dy=q.y-root.y,gap=Math.hypot(dx,dy),strokeType=strokeClass(root,q,side,m),back=strokeType.toLowerCase().includes('back');
- const high=q.z>1.90,low=q.z<1.25, speed=Math.hypot(vel.x,vel.y),localLat=dy*forward*hand/scale,localFwd=dx*forward/scale,backTurn=cl(.36+.58*cl((-localLat-.12)/.85,0,1)+.28*cl((.35-localFwd)/.70,0,1),.36,1.20),yaw=(side===0?0:Math.PI)+hand*(strokeType==='overBack'?-1.02-.48*cl((-localLat-.20)/.85,0,1)-.24*cl((-localFwd+.12)/.65,0,1):strokeType==='aroundHead'?-.33:back?-backTurn:high?.12:0);
+ const forward=side===0?1:-1,dx=q.x-root.x,dy=q.y-root.y,gap=Math.hypot(dx,dy),back=strokeType.toLowerCase().includes('back');
+ const high=q.z>1.90,low=q.z<1.25, speed=Math.hypot(vel.x,vel.y),localLat=dy*forward*hand/scale,localFwd=dx*forward/scale,backTurn=cl(.36+.58*cl((-localLat-.12)/.85,0,1)+.28*cl((.35-localFwd)/.70,0,1),.36,1.20),yaw=(side===0?0:Math.PI)+hand*(strokeType==='overBack'?-1.02-.48*cl((-localLat-.20)/.85,0,1)-.24*cl((-localFwd+.12)/.65,0,1):strokeType==='aroundHead'?-.33:back?-backTurn:high?.12:0)+yawAdjust;
  const right={x:-Math.sin(yaw)*hand,y:Math.cos(yaw)*hand},ux=gap?dx/gap:0,uy=gap?dy/gap:0;
  const lean=cl((gap-.38*scale)*(back&&!high?.56:.47),0,(low?.36:.27)*scale),hipShift=lean*.23, crouch=low?cl((1.25-q.z)*.36,.04,.29):0;
  // Only modest elevation for ordinary overhead contact; higher contacts require a jump.
@@ -94,6 +94,44 @@ function contactGeometry(root,q,side,m,vel=pt(0,0)){
  const directionalLoss=cl(.075*Math.max(0,-forwardComponent-.25)+.055*Math.max(0,crossBody-.30)+(strokeType==='aroundHead'?.025:0),0,.105)*scale;
  const reachMax=max-directionalLoss,extension=length/reachMax,feasible=length<=reachMax+.002&&length>=.10&&q.z>=.10&&q.z<=(B.maxZ??2.68);
  return {hand,hip,center,shoulder,yaw,back,strokeType,reachMax,directionalLoss,elevation,jump,jumpHeight,flightTime,extension,feasible,margin:reachMax-length,lowDemand,crouch,balance:cl(1-.35*speed/m.v-.30*cl((extension-.78)/.22,0,1),.25,1)};
+}
+// V16.6: pick a committed grip from the available turn and shoulder-relative
+// arm direction, not just the court-side of the shuttle. Only ambiguous contacts
+// try alternate grips. These angles are gameplay estimates, not motion capture.
+function contactGeometry(root,q,side,m,vel=pt(0,0),prepTime=.28,memory=null){
+ const f=side===0?1:-1,hand=m.hand??1,B=m.body||BODY,scale=B.scale??1,base=side===0?0:Math.PI;
+ const lat=(q.y-root.y)*f*hand/scale,fw=(q.x-root.x)*f/scale,speed=Math.hypot(vel.x,vel.y),vx=vel.x*f,vy=vel.y*f*hand;
+ const wrap=x=>Math.atan2(Math.sin(x),Math.cos(x)),smooth=x=>{x=cl(x,0,1);return x*x*(3-2*x);};
+ const rear=smooth((-vx/Math.max(.2,speed)-.18)/.64),running=cl(speed/2.8,0,1),turnSign=Math.tanh(vy/Math.max(.15,speed)*4);
+ // For a fast rear chase the torso can still be turned when the shuttle arrives.
+ const chase=rear*smooth((speed-2.05)/1.8),chaseSign=Math.abs(vy)>.18?Math.sign(vy):lat<0?-1:1;
+ let approach=running*(turnSign*(.18+.42*rear)*(1-chase)+chase*chaseSign*cl(Math.PI-Math.atan2(Math.abs(vy),Math.max(.1,-vx)),1.6,2.68));
+ const allowance=cl(.48+Math.max(0,prepTime)*2.8+(m.agilityReserve??1)*.12,.50,1.65);
+ const legacy=strokeClass(root,q,side,m),high=q.z>1.90,low=q.z<1.35;
+ const candidates=[legacy];
+ if(high&&lat<-.10&&lat>-.67&&fw>-.43&&(speed>.8||fw<-.12)){if(legacy==='overBack')candidates.push('aroundHead');else candidates.push('overBack');}
+ else if(!high&&lat>-.48&&lat<.16&&(speed>.65||Math.abs(lat+.18)<.14)){candidates.push(legacy.toLowerCase().includes('back')?(low?'lowFore':'fore'):(low?'lowBack':'back'));}
+ // Carry the previous committed turn into ambiguous contacts only. The
+ // residual decays with real elapsed time, not with a shot counter.
+ const age=memory?.age??Infinity, memoryWeight=Number.isFinite(memory?.yaw)?cl(1-age/.72,0,1)*.55*(1-.45*running):0;
+ if(candidates.length>1&&memoryWeight>0){const prior=wrap(memory.yaw-base)*hand;approach+=wrap(prior-approach)*memoryWeight;}
+ let best=null;
+ for(const type of candidates){
+  const natural=buildContactGeometry(root,q,side,m,vel,type),local=wrap(natural.yaw-base)*hand;
+  // A modest orientation correction follows the approach, without rotating a
+  // ready forehand into an impossible cross-body stroke.
+  const adjust=cl(wrap(approach-local),-.15,.15)*smooth((speed-1.20)/2)*(1-smooth(prepTime/.38));
+  const adjusted= Math.abs(adjust)>.015?buildContactGeometry(root,q,side,m,vel,type,adjust*hand):natural;const g=natural.feasible&&!adjusted.feasible?natural:adjusted;
+  const dx=q.x-g.shoulder.x,dy=q.y-g.shoulder.y,dz=q.z-g.shoulder.z;
+  const armF=dx*Math.cos(g.yaw)+dy*Math.sin(g.yaw),armR=(-dx*Math.sin(g.yaw)+dy*Math.cos(g.yaw))*hand;
+  const length=Math.max(.1,Math.hypot(dx,dy,dz)),armSide=armR/length,armFront=armF/length;
+  const turn=Math.abs(wrap(wrap(g.yaw-base)*hand-approach)),turnDebt=cl((turn-allowance)/1.5,0,1);
+  const mismatch=type==='aroundHead'?cl((-armSide-.54)/.46,0,1):g.back?cl((armSide-.16)/.72,0,1):cl((-armSide-.22)/.72,0,1);
+  const cost=(g.feasible?0:4+Math.max(0,-g.margin)*8)+.42*turnDebt+.09*turn+.34*mismatch+.045*cl((g.extension-.75)/.25,0,1)+(type===legacy?0:high?.19:.11)+(type==='overBack'&&legacy==='aroundHead'?.14:0)+(type==='overBack'&&fw>.24?.12:0)+(type==='aroundHead'&&fw<-.14?.17:0);
+  const selection={original:legacy,changed:type!==legacy,approachYaw:base+hand*approach,turnDebt,armSide,armFront,armElevation:Math.atan2(dz,Math.hypot(dx,dy)),prepTime,memoryWeight:candidates.length>1?memoryWeight:0};
+  if(!best||((best.g.feasible||(!high&&speed>2.2))&&cost<best.cost))best={g,cost,selection};
+ }
+ return {...best.g,strokeSelection:best.selection};
 }
 // Impact stringbed orientation follows the velocity-change direction, subject to
 // the shoulder-arm-racket kinematic chain. This is a pose model, not a collision-force solver.
@@ -317,18 +355,41 @@ function limitFit(fit,d,h,netD,minT,limits){
 }
 // Direction-dependent stroke load. A true rear backhand cannot deliver the same
 // cross-court power/accuracy as a prepared forehand. Use the same factor for preview and execution.
-function strokeConstraint(kind,from,target,contact){
+function strokeEnvelope(p,kind,from,target,contact){
+ const g=contact?.geometry;if(!g||contact.special||kind==='short'||kind==='long')return null;
+ const sign=from.x<N?1:-1,hand=g.hand??1,base=sign===1?0:Math.PI,wrap=x=>Math.atan2(Math.sin(x),Math.cos(x));
+ const local=wrap(g.yaw-base)*hand,dx=from.x-g.shoulder.x,dy=from.y-g.shoulder.y,dz=(contact.q?.z??g.center.z)-g.shoulder.z;
+ const armF=dx*Math.cos(g.yaw)+dy*Math.sin(g.yaw),armR=(-dx*Math.sin(g.yaw)+dy*Math.cos(g.yaw))*hand,armLen=Math.max(.10,Math.hypot(dx,dy,dz));
+ const armSide=cl(armR/armLen,-1,1),armFront=cl(armF/armLen,-1,1),armElevation=Math.atan2(dz,Math.hypot(dx,dy));
+ const rear=g.strokeType==='overBack',around=g.strokeType==='aroundHead',back=g.back,compact=['net','block','lift'].includes(kind);
+ const control=cl((.52*P.effective(p,'拉吊控球')+.28*P.effective(p,SHOTS[kind][4])+.20*P.effective(p,'击球稳定性')-35)/64,0,1),ext=cl((g.extension-.74)/.26,0,1),imb=1-g.balance,late=g.strokeSelection?.turnDebt??0;
+ // Backhand shoulder leads, then opens during release. The neutral direction is
+ // derived from the rotated trunk and reach vector, not a court-side label.
+ const center=cl(local*(rear?.24:back?.27:.46)+(back?(rear?.21:.15):0)-.13*armSide+.06*armFront,-.63,.63);
+ const width=cl((compact?1.28:rear?.97:around?1.10:1.20)+.30*(control-.65)-.14*ext-.11*imb-.12*late,.72,1.48);
+ const min=cl(center-width,-1.48,1.48),max=cl(center+width,-1.48,1.48),angle=Math.atan2((target.y-from.y)*sign*hand,Math.max(.001,(target.x-from.x)*sign));
+ const comfort=width*(.77+.12*control),load=cl((Math.abs(angle-center)-comfort)/Math.max(.10,width-comfort),0,1);
+ // Only tighten the existing trajectory cap when the arm is at an extreme
+ // angle. Do not force a low defensive lift into a downward trajectory.
+ const armAwkward=cl((-armFront-.12)/.7,0,1)*.55+cl((Math.abs(armElevation)-.80)/.77,0,1)*.45;
+ const verticalLoss=(.025+.085*(1-control))*(.40*ext+.25*imb+.20*late+.15*armAwkward)*(rear?1:.65);
+ const elevationMin=-cl((kind==='kill'?1.52:1.46)+.10*(control-.65)-.12*ext-.07*late-.06*armAwkward,1.10,1.54);
+ return {center,min,max,angle,load,control,armSide,armFront,armElevation,verticalLoss,elevationMin,sign,hand,limited:angle<min-1e-8||angle>max+1e-8};
+}
+function constrainAim(from,target,env){if(!env?.limited)return target;const d=dist(from,target),a=cl(env.angle,env.min,env.max);return pt(from.x+env.sign*d*Math.cos(a),from.y+env.sign*env.hand*d*Math.sin(a));}
+function strokeConstraint(kind,from,target,contact,p){
  const g=contact?.geometry;if(!g||contact.special)return {power:1,spread:1,load:0};
  const angle=Math.atan2(Math.abs(target.y-from.y),Math.max(.15,Math.abs(target.x-from.x))),cross=cl(angle/.72,0,1),ext=cl((g.extension-.72)/.28,0,1);
  const rear=g.strokeType==='overBack',around=g.strokeType==='aroundHead',back=g.back;
- const load=cl((rear?.50:around?.22:back?.18:0)*cross+.16*ext,0,1);
- return {power:(rear&&['smash','half'].includes(kind)?.72:1)*(1-(rear?.12+.17*cross:around?.04+.08*cross:back?.07*cross:0)*(kind==='drop'||kind==='net'||kind==='block'?.45:1)),spread:1+load*.65+(rear&&['smash','half'].includes(kind)?.24:0),load};
+ const old=cl((rear?.50:around?.22:back?.18:0)*cross+.16*ext,0,1),env=p?strokeEnvelope(p,kind,from,target,contact):null;
+ const load=Math.max(old,(env?.load??0)*.40*(1-.35*(env?.control??0)));
+ return {power:(rear&&['smash','half'].includes(kind)?.72:1)*(1-(rear?.12+.17*cross:around?.04+.08*cross:back?.07*cross:0)*(kind==='drop'||kind==='net'||kind==='block'?.45:1)),spread:1+load*.65+(rear&&['smash','half'].includes(kind)?.24:0),load,env};
 }
 function steepServeDemand(kind,v){return kind==='long'?cl((Math.atan2(Math.max(0,-v.z),Math.hypot(v.x,v.y))-.66)/.65,0,1):0;}
 function makeBall(r,kind,from,h,target,p,f,quality,pressure,key,preview=false,receiving=false,errors=null,contact=null,trajectoryMode=null){
- const constraint=strokeConstraint(kind,from,target,contact),s=SHOTS[kind],spread=directionalSpread(p,kind,from,target,quality,strokeSpread(p,kind,f,quality,key,receiving)),{skill,stress}=spread,sigma=spread.sigma*(contact?.special?.spread??1)*constraint.spread,heightSigma=spread.heightSigma*(contact?.special?.spread??1)*Math.sqrt(constraint.spread);
+ const constraint=strokeConstraint(kind,from,target,contact,p),s=SHOTS[kind],spread=directionalSpread(p,kind,from,target,quality,strokeSpread(p,kind,f,quality,key,receiving)),{skill,stress}=spread,sigma=spread.sigma*(contact?.special?.spread??1)*constraint.spread,heightSigma=spread.heightSigma*(contact?.special?.spread??1)*Math.sqrt(constraint.spread);
  const timing=errors?.[0]??(preview?0:cl(norm(r),-3.5,3.5)),direction=errors?.[1]??(preview?0:cl(norm(r),-3.5,3.5)),vertical=errors?.[2]??(preview?0:cl(norm(r),-3.5,3.5));
- const sign=target.x>=from.x?1:-1,to=pt(target.x+sign*timing*sigma,target.y+direction*sigma*.85*(errors?1:P.bodyFor(p).hand*sign)),d=dist(from,to),drag=FLIGHT_DRAG[kind],fast=['smash','half','kill','drive'].includes(kind),high=['clear','lift','long','punch'].includes(kind),feedback=rebound(p,kind,quality,contact);
+ const sign=target.x>=from.x?1:-1,rawTo=pt(target.x+sign*timing*sigma,target.y+direction*sigma*.85*(errors?1:P.bodyFor(p).hand*sign)),env=strokeEnvelope(p,kind,from,rawTo,contact),to=constrainAim(from,rawTo,env),d=dist(from,to),drag=FLIGHT_DRAG[kind],fast=['smash','half','kill','drive'].includes(kind),high=['clear','lift','long','punch'].includes(kind),feedback=rebound(p,kind,quality,contact);
  const launch={short:7,long:15,clear:57.8,punch:45,drop:22.2,smash:70,half:35,drive:35,net:6.2,kill:38,lift:18,block:12}[kind];
  let v0=launch*cl(1+(skill-85)*.006-(1-quality)*.15-f*.0016,.68,1.20)*feedback.factor*(contact?.special?.power??1)*constraint.power;
  if(kind==='smash'||kind==='half')v0*=cl(1+.006*(P.rawAttr(p,'杀球进攻')-85)+.0025*(P.rawAttr(p,'爆发力')-85),.78,1.24);
@@ -336,6 +397,7 @@ function makeBall(r,kind,from,h,target,p,f,quality,pressure,key,preview=false,re
  const touch=cl((P.rawAttr(p,SHOTS[kind][4])-85)/14,-1,1)*cl((quality-.45)/.4,0,1);
  let wanted=({short:1.73,long:3.65,clear:4.0,punch:2.55,drop:1.70,smash:1.65,half:1.72,drive:1.70,net:1.74,kill:1.63,lift:3.75,block:1.77})[kind];
  const mode=kind==='lift'?(trajectoryMode||liftMode(quality,h,contact)):null,limits=envelope(kind,h,mode);
+ if(env&&limits.angle>0)limits.angle*=1-env.verticalLoss;
  let referenceAngle=null;
  // V13.9: distinguish recovery-height clear/lift from the attacking punch clear.
  // Tsai et al. (ISBS 2008) measured 57.8 m/s and +15.2 deg for prepared
@@ -389,9 +451,10 @@ function makeBall(r,kind,from,h,target,p,f,quality,pressure,key,preview=false,re
  // If the inverse problem is unreachable (e.g. very close low point), retain the
  // physically launched trajectory and its actual landing rather than teleporting.
  const angle=Math.atan2(fit.vz,fit.vx);if(angle>limits.angle){const v=Math.hypot(fit.vx,fit.vz);fit={...fit,vx:v*Math.cos(limits.angle),vz:v*Math.sin(limits.angle),error:Infinity};}
+ if(env&&Math.atan2(fit.vz,fit.vx)<env.elevationMin){const v=Math.hypot(fit.vx,fit.vz);fit={...fit,vx:v*Math.cos(env.elevationMin),vz:v*Math.sin(env.elevationMin),error:Infinity};}
  let a=airIntegrate(fit.vx,fit.vz,h,fit.T,netD,true);
  if(a.peak>limits.peak+.003){let lo=0,hi=Math.max(0,fit.vz);for(let i=0;i<12;i++){const v=(lo+hi)/2;if(airIntegrate(fit.vx,v,h,Math.max(fit.T,limits.time),Infinity).peak<=limits.peak-.005)lo=v;else hi=v;}fit={...fit,vz:lo,error:Infinity};a=airIntegrate(fit.vx,fit.vz,h,fit.T,netD,true);}
- const meta={trajectoryMode:mode,arcLimit:limits.peak,constraintFallback:fit.error>.012};
+ const meta={trajectoryMode:mode,arcLimit:limits.peak,constraintFallback:fit.error>.012,...(env?{strokeEnvelope:{...env,actualAngle:Math.atan2((to.y-from.y)*env.sign*env.hand,(to.x-from.x)*env.sign),elevationLimit:limits.angle,actualElevation:Math.atan2(fit.vz,fit.vx)}}:{})};
  const ux=d?(to.x-from.x)/d:1,uy=d?(to.y-from.y)/d:0;
  if(fit.error>.012||!Number.isFinite(a.x)||!Number.isFinite(a.z)||a.nodes.some(n=>n[2]<-.015&&n[0]<fit.T-.0001)){
   const b=airPredict(from,h,ux*fit.vx,uy*fit.vx,fit.vz);return {...b,...meta,v0:fit.vx,feedback:feedback.boost,mishitDrop,poseStress,safety,incomingSpeed:contact?.speed??0,incomingHorizontalSpeed:contact?.horizontalSpeed??contact?.speed??0};
@@ -402,7 +465,7 @@ function makeBall(r,kind,from,h,target,p,f,quality,pressure,key,preview=false,re
  if(a.net)b.netCross={t:a.net.t,z:a.net.z,y:from.y+uy*netD};return b;
 }
 
-Object.assign(P,{strokeConstraint,steepServeDemand,ARC_LIMITS,envelope,liftMode,mishitChance,flightBasis,ballAt,apexTime,crossAt,inBounds,makeBall,strokeSpread,directionalSpread,FLIGHT_DRAG,VERTICAL_DRAG,ballVelocity,rebound,airPredict,airIntegrate,inverseAir,fitAir,AIR_LENGTH});
+Object.assign(P,{strokeEnvelope,constrainAim,strokeConstraint,steepServeDemand,ARC_LIMITS,envelope,liftMode,mishitChance,flightBasis,ballAt,apexTime,crossAt,inBounds,makeBall,strokeSpread,directionalSpread,FLIGHT_DRAG,VERTICAL_DRAG,ballVelocity,rebound,airPredict,airIntegrate,inverseAir,fitAir,AIR_LENGTH});
 })(globalThis.SmashParts ||= {});
 
 
@@ -439,7 +502,14 @@ function recoveryDelay(p,kind,quality,f){return recoveryTime(p,kind,f)*(['smash'
 // V14.8: landing and follow-through run concurrently, not consecutively.
 // Emergency recovery remains a separate constraint; no change to speed or reach.
 function strokeRecovery(p,kind,quality,f,contact){const air=(contact?.geometry?.flightTime??0)*.5;return {air,delay:Math.max(air,recoveryDelay(p,kind,quality,f),contact?.special?.recovery??0)};}
-function gripChangeDelay(last,back,kind,high=false){return last&&last.back!=null&&last.back!==back?(['smash','half','drive'].includes(kind)&&!high&&back?.016:.042):0;}
+function strokeMemory(last,clock){if(!last)return null;return {...last,age:Math.max(0,clock-last.time)};}
+function gripChangeDelay(last,back,kind,high=false,age=0){
+ if(!last||last.back==null||last.back===back)return 0;
+ const base=['smash','half','drive'].includes(kind)&&!high&&back?.016:.042;
+ // An old grip has already recovered toward a neutral, adaptable guard.
+ const residual=cl((.90-age)/.55,0,1);
+ return base*residual;
+}
 function contactFailure(burden,critical,margin,skill,focus,acute=0){return cl((.0015+.36*burden**2.05+.19*critical**3*burden+.09*cl(-margin/.12,0,1)+.13*acute*burden**1.3)*Math.exp((85-skill)*.021+(85-focus)*.010),.0003,.45);}
 // Common reach envelope: normal contact versus a stretched, lower-quality save.
 function contactReach(m,q,kind){const fast=FAST.includes(kind),front=['net','drop','block','short'].includes(kind),r=m.reach+(fast?.37:front?.21:.16);return r*(q.z>1.9?.87:q.z<1.25?1.07:1);}
@@ -469,11 +539,11 @@ function intercept(b,pos,p,f,side,incoming,serve=false,vel=pt(0,0),context={}){
  const observe=t=>ballAt(b,t); // only called for timestamps <= current time
  let x={...pos},v={...vel},travelled=0,t=0,nextUpdate=react,aim=null,contactTime=Infinity,settled=false,forecast=null,letBall=false,attempt=null,best=null,miss=null,failed=false,reachAttempt=null,closest=Infinity;
  const nodes=[[0,x.x,x.y,v.x,v.y,0]],addNode=()=>nodes.push([t,x.x,x.y,v.x,v.y,travelled]);
- function prepFor(q){const back=P.strokeClass(x,q,side,m).toLowerCase().includes('back'),change=gripChangeDelay(last,back,incoming,q.z>1.9),demand=contactDemand(p,m,side,x,q,incoming);return {back,prep:cl((fast?.055:.092)+(99-agility)*.0014+change+f*.0005+demand.prep,.045,.26)};}
+ function prepFor(q,g,root=x,now=t){const back=g?.back??P.strokeClass(root,q,side,m).toLowerCase().includes('back'),change=gripChangeDelay(last,back,incoming,q.z>1.9,elapsed+now),demand=contactDemand(p,m,side,root,q,incoming,g);return {back,prep:cl((fast?.055:.092)+(99-agility)*.0014+change+f*.0005+demand.prep,.045,.26)};}
  function chooseContact(pred,now){const pb=pred.b;let chosen=null;const end=pb.T-.015;
   for(let tt=Math.max(now+.035,react+.035);tt<end;tt+=quick?.035:.055){let q=ballAt(pb,tt),d=depth(side,q);if(d<.012||d>7.15||Math.abs(q.y)>W+.55||q.z<.10||q.z>maxZ)continue;
-   const calmFront=!quick&&d<2.55&&['net','drop','block','short'].includes(incoming);const foot=footFor(x,q,{...m,reach:reach*(calmFront?.89:q.z<1.4?1.05:.95)},side,quick),d0=dist(x,foot),speed=Math.hypot(v.x,v.y),align=d0*speed>.001?((foot.x-x.x)*v.x+(foot.y-x.y)*v.y)/(d0*speed):0,prep=prepFor(q).prep;
-   const g=P.contactGeometry(foot,q,side,m,v),turnTime=speed>.3?m.turn*(1-align)*.50:0;const need=Math.max(0,restUntil-now,P.approachTime(x,foot,v,m)+turnTime)+prep+(g.jump?g.flightTime*.42:0),margin=tt-now-need,ideal=cl((q.z-.2)/2.5,0,1);
+   const calmFront=!quick&&d<2.55&&['net','drop','block','short'].includes(incoming);const foot=footFor(x,q,{...m,reach:reach*(calmFront?.89:q.z<1.4?1.05:.95)},side,quick),d0=dist(x,foot),speed=Math.hypot(v.x,v.y),align=d0*speed>.001?((foot.x-x.x)*v.x+(foot.y-x.y)*v.y)/(d0*speed):0;
+   const g=P.contactGeometry(foot,q,side,m,v,Math.max(0,tt-now),strokeMemory(last,(context.time||0)+tt)),prep=g.strokeSelection?.changed?prepFor(q,g,foot,tt).prep:prepFor(q,undefined,x,tt).prep,turnTime=speed>.3?m.turn*(1-align)*.50:0;const need=Math.max(0,restUntil-now,P.approachTime(x,foot,v,m)+turnTime)+prep+(g.jump?g.flightTime*.42:0),margin=tt-now-need,ideal=cl((q.z-.2)/2.5,0,1);
    const score=cl(margin,-1,.20)*2.95+ideal*(high?1.20:.94)-(tt-now)*(high?.45:.60)-d0*.04+(high?.12*cl(d/6.7,0,1):0)-(g.feasible?0:.85+Math.max(0,-g.margin)*2)-(quick&&g.back&&q.z<1.9?.24*cl((g.extension-.83)/.17,0,1):0);
    if(!chosen||score>chosen.score)chosen={foot,t:tt,margin,score};
   }return chosen;}
@@ -490,7 +560,7 @@ function intercept(b,pos,p,f,side,incoming,serve=false,vel=pt(0,0),context={}){
   const limit=rescueReach(m,q,p,incoming);
   // A visible attempt is not a successful contact. Keep the best near-miss for
   // animation, without altering scores or increasing racket reach.
-  let geometry=P.contactGeometry(x,q,side,m,v);const normalFeasible=gap<=limit+.16&&geometry.feasible;
+  let geometry=P.contactGeometry(x,q,side,m,v,Math.max(0,now-Math.max(react,restUntil)),strokeMemory(last,(context.time||0)+now));const normalFeasible=gap<=limit+.16&&geometry.feasible;
   if(gap>limit+.26||(!geometry.feasible&&q.z>.73*m.body.scale)){const excess=Math.max(gap-limit,-geometry.margin);if(excess<closest&&excess<.68){closest=excess;reachAttempt={t:now,q:{...q},foot:{...x},back:(q.y-x.y)*(side===0?1:-1)*m.hand<-.15};}return;}
   // Save attempts are a last resort; avoid wasting a good later overhead contact.
   if(rescue&&!quick&&now<contactTime-.11&&q.z>1.35&&forecast.b.T-now>.22)return;
@@ -501,7 +571,7 @@ function intercept(b,pos,p,f,side,incoming,serve=false,vel=pt(0,0),context={}){
    const horizon=.085,estimate=ballAt(forecast.b,now+horizon),advance=dist(x,aim),travel=Math.min(advance,Math.hypot(v.x,v.y)*horizon+.5*m.acc*horizon*horizon),futurePos=advance?lerp(x,aim,travel/advance):x;
    if(now+horizon<forecast.b.T-.025&&estimate.z>.36&&depth(side,estimate)>.075&&dist(futurePos,estimate)<Math.min(near,sensedGap)-.055)return;
   }
-  const {prep}=prepFor(q),back=geometry.back,margin=now-Math.max(react,restUntil)-prep,velBall=(()=>{const bv=P.ballVelocity(b,now);return Math.hypot(bv.x,bv.y,bv.z)})(),speed=Math.hypot(v.x,v.y),front=d<2.5,ideal=cl((q.z-.2)/1.65,0,1),reachStress=cl(.60*(gap/hreach-(calmFront?.55:.47))/(calmFront?.49:.53)+.40*cl((geometry.extension-.70)/.30,0,1),0,1),timeStress=cl((.105-margin)/.15,0,1),motionStress=cl(speed/m.v*(calmFront?.94:1),0,1),rapid=last?cl((restUntil+prep+.16-now)/.22,0,1):0;
+  const {prep}=prepFor(q,geometry),back=geometry.back,margin=now-Math.max(react,restUntil)-prep,velBall=(()=>{const bv=P.ballVelocity(b,now);return Math.hypot(bv.x,bv.y,bv.z)})(),speed=Math.hypot(v.x,v.y),front=d<2.5,ideal=cl((q.z-.2)/1.65,0,1),reachStress=cl(.60*(gap/hreach-(calmFront?.55:.47))/(calmFront?.49:.53)+.40*cl((geometry.extension-.70)/.30,0,1),0,1),timeStress=cl((.105-margin)/.15,0,1),motionStress=cl(speed/m.v*(calmFront?.94:1),0,1),rapid=last?cl((restUntil+prep+.16-now)/.22,0,1):0;
   const defense=rawAttr(p,'防守能力')-85, speedStress=cl((Math.hypot(P.ballVelocity(b,now).x,P.ballVelocity(b,now).y,.65*P.ballVelocity(b,now).z)-(front?5.5:10))/(front?19:31)*cl(1-.016*defense,.72,1.28),0,1),skill=high?.36*ability(p,'后场技术')+.44*ability(p,'拉吊控球')+.20*ability(p,'防守能力'):front?.55*tech+.45*ability(p,'网前技术'):.65*ability(p,'防守能力')+.35*ability(p,'后场技术');
   // Combined pressure, not additive independent failure chances for every factor.
   // A difficult but reachable contact normally gives a weak return; only genuinely
@@ -557,7 +627,7 @@ function intercept(b,pos,p,f,side,incoming,serve=false,vel=pt(0,0),context={}){
  return {best,miss,m,plan,attempt,failed,letBall,netFault,stopAt,reachAttempt};
 }
 
-Object.assign(P,{footFor,intercept,predict,recoveryTime,contactFailure,recoveryDelay,strokeRecovery,contactReach,rescueReach,receivePressure,quickReaction,contactDemand,gripChangeDelay});
+Object.assign(P,{footFor,intercept,predict,recoveryTime,contactFailure,recoveryDelay,strokeRecovery,contactReach,rescueReach,receivePressure,quickReaction,contactDemand,gripChangeDelay,strokeMemory});
 })(globalThis.SmashParts ||= {});
 
 
@@ -628,7 +698,7 @@ function opponentForecast(b,other,of,os,opos,ctx,kind,samples=12){
   const t=mix(Math.max(cross.t+.008,0),b.T*.985,i/samples),q=ballAt(b,t);
   if(t<=cross.t||depth(os,q)<.012||q.z<.10||q.z>maxZ||Math.abs(q.y)>W+.55)continue;
   const ft=footFor(opos,q,{...m,reach:P.contactReach(m,q,kind)},os,fast||kind==='punch'),dd=dist(opos,ft),speed=Math.hypot(v.x,v.y),alignment=dd*speed>.01?((ft.x-opos.x)*v.x+(ft.y-opos.y)*v.y)/(dd*speed):0;
-  const geom=P.contactGeometry(ft,q,os,m,v);if(!geom.feasible)continue;const demand=P.contactDemand(other,m,os,ft,q,kind,geom),change=P.gripChangeDelay(last,geom.back,kind,q.z>1.9);
+  const geom=P.contactGeometry(ft,q,os,m,v,Math.max(0,t-rest-react),P.strokeMemory(last,(ctx.time||0)+t));if(!geom.feasible)continue;const demand=P.contactDemand(other,m,os,ft,q,kind,geom),change=P.gripChangeDelay(last,geom.back,kind,q.z>1.9,last?Math.max(0,(ctx.time||0)+t-last.time):0);
   const travelT=Math.max(0,P.approachTime(opos,ft,v,{...m,brake:.60})),need=Math.max(rest,react+travelT+(speed>.3?m.turn*(1-alignment)*.50:0)) +prep+change+demand.prep+(geom.jump?geom.flightTime*.42:0)+(99-anticipation)*.0011+.018,margin=t-need;
   const bv=P.ballVelocity(b,t),ballSpeed=Math.hypot(bv.x,bv.y,bv.z),front=depth(os,q)<2.5,defense=rawAttr(other,'防守能力')-85,speedStress=unit((Math.hypot(bv.x,bv.y,.65*bv.z)-(front?5.5:10))/(front?19:31)*cl(1-.016*defense,.72,1.28));
   const ownQuality=unit(.83+.004*(response(other,kind)-85)+.10*unit((q.z-.2)/1.65)-(fast?.35:.24)*speedStress+(fast?.010*defense*unit((ballSpeed-4)/12):.003*defense)-.26*unit((.13-margin)/.38)-.13*unit(dd/5)-.10*unit((rest+prep+.10-t)/.20)-of*.0015-(other._acute||0)*.15-demand.quality-.19*P.steepServeDemand(kind,bv));
@@ -641,7 +711,7 @@ function opponentForecast(b,other,of,os,opos,ctx,kind,samples=12){
 // Predict execution from the same nominal trajectory and coupled timing/depth errors.
 // Five deterministic timing strata, then integrate remaining vertical uncertainty.
 function shotRisk(p,f,kind,quality,c,b,cross,receiving,key,target=b.to,contact=null){
- const spread=P.directionalSpread(p,kind,b.from,target,quality,P.strokeSpread(p,kind,f,quality,key,receiving)),sigma=spread.sigma*(contact?.special?.spread??1)*P.strokeConstraint(kind,b.from,target,contact).spread,heightSigma=spread.heightSigma*(contact?.special?.spread??1)*Math.sqrt(P.strokeConstraint(kind,b.from,target,contact).spread);
+ const spread=P.directionalSpread(p,kind,b.from,target,quality,P.strokeSpread(p,kind,f,quality,key,receiving)),sigma=spread.sigma*(contact?.special?.spread??1)*P.strokeConstraint(kind,b.from,target,contact,p).spread,heightSigma=spread.heightSigma*(contact?.special?.spread??1)*Math.sqrt(P.strokeConstraint(kind,b.from,target,contact,p).spread);
  const tail=z=>{const x=Math.abs(z),t=1/(1+.2316419*x),q=.39894228*Math.exp(-x*x/2)*t*(.31938153+t*(-.356563782+t*(1.781477937+t*(-1.821255978+t*1.330274429))));return z>=0?q:1-q;};
  const os=b.to.x>N?1:0,d=depth(os,b.to),y=Math.abs(b.to.y),line=unit(tail((6.7-d)/sigma)+tail(d/sigma)+tail((W-y)/(sigma*.85))+tail((W+y)/(sigma*.85)));
  let net=0;
@@ -799,6 +869,7 @@ function choose(r,p,other,f,of,side,from,h,quality,opos,prev,server,score,key,ow
  for(const kind of kinds){let best=null,pool=[];const spread=P.strokeSpread(p,kind,f,quality,key,receiving),domain=aimDomain(kind,{...spread,sigma:spread.sigma*(ctx.contact?.special?.spread??1)*(plan.risk==='low'?1.25:plan.risk==='high'?.86:1)});
  const seeds=aimPoints(kind,os,from,opos,ctx.oppVel||pt(0,0),domain,phase,phaseY,6,other);
  const evaluate=(target,mode=null)=>{
+  if(P.strokeEnvelope(p,kind,from,target,ctx.contact)?.limited)return;
   const d=depth(os,target),y=target.y*(os===0?1:-1),b=makeBall(r,kind,from,h,target,p,f,quality,0,key,true,receiving,null,ctx.contact,mode),cross=crossAt(b);
   if(!cross||cross.z<1.524+.026*unit(Math.abs(cross.y)/3.05)||Math.abs(cross.y)>3.05||dist(target,b.to)>.35)return;
   // Downward shots must actually leave the racket descending, not bend up to clear the net.
@@ -813,7 +884,7 @@ function choose(r,p,other,f,of,side,from,h,quality,opos,prev,server,score,key,ow
   const travel=unit(dist(opos,target)/6),energy=(DOWN.includes(kind)?(kind==='smash'?.16:.09):.035)*(1+f/65)*cl(85/skill(p,'体能耐力'),.75,1.5);
   const opening=readiness*unit(.55*winner+.25*unit((.55-forecast.quality)/.45)+.20*opportunity);
   const aggression=intent*(.35*readiness+1.35*opening);
-  let u=-.24*P.strokeConstraint(kind,from,target,ctx.contact).load-.16*(pose?1-pose.alignment:0)+(1-risk)*((.95+.68*aggression)*winner+(1.00+.18*intent)*advantage)-(1.65-.38*unit(aggression)+(plan.risk==='low'?.50:plan.risk==='high'?-.32:0))*risk+.12*travel-energy+.003*(execution(p,kind,receiving)-85);
+  let u=-.24*P.strokeConstraint(kind,from,target,ctx.contact,p).load-.16*(pose?1-pose.alignment:0)+(1-risk)*((.95+.68*aggression)*winner+(1.00+.18*intent)*advantage)-(1.65-.38*unit(aggression)+(plan.risk==='low'?.50:plan.risk==='high'?-.32:0))*risk+.12*travel-energy+.003*(execution(p,kind,receiving)-85);
   // Fast placement or downward pressure exploits a weak predicted contact;
   // high defensive lifts remain useful when the striker is off balance.
   const pressure=(kind==='net'?.45:kind==='clear'||(kind==='lift'&&mode!=='attacking'))?.12:1;
@@ -885,7 +956,7 @@ function choose(r,p,other,f,of,side,from,h,quality,opos,prev,server,score,key,ow
   const alts=pool.filter(s=>dist(s.target,best.target)>.65&&s.utility>=best.utility-.28).sort((a,b)=>b.utility-a.utility);best.alternate=alts[0];candidates.push(best);
  }}
  if(!candidates.length){ // Last-resort loft: maximize real net clearance rather than blindly lifting deep.
-  let best=null;for(const d of [6.05,5.7,5.3,4.8,4.1,3.4,2.7,1.9]){const target=local(os,d,0),b=makeBall(null,'lift',from,h,target,p,f,quality,0,key,true,receiving,null,ctx.contact,'defensive'),cross=crossAt(b),actual=depth(os,b.to),legal=cross&&cross.z>=1.55&&P.inBounds(b.to,os),v=legal?10+actual+.12*Math.min(2,cross.z-1.55):(cross?.z??-1)-Math.max(0,actual-6.7);if(!best||v>best.v)best={kind:'lift',target,trajectoryMode:'defensive',v};}return best;
+  let best=null;for(const d of [6.05,5.7,5.3,4.8,4.1,3.4,2.7,1.9]){const desired=local(os,d,0),target=P.constrainAim(from,desired,P.strokeEnvelope(p,'lift',from,desired,ctx.contact)),b=makeBall(null,'lift',from,h,target,p,f,quality,0,key,true,receiving,null,ctx.contact,'defensive'),cross=crossAt(b),actual=depth(os,b.to),legal=cross&&cross.z>=1.55&&P.inBounds(b.to,os),v=legal?10+actual+.12*Math.min(2,cross.z-1.55):(cross?.z??-1)-Math.max(0,actual-6.7);if(!best||v>best.v)best={kind:'lift',target,trajectoryMode:'defensive',v};}return best;
  }
  // Compare the best candidate from each feasible family on the next reply.
  // The next-reply value is bounded so it cannot justify a very risky stroke.
@@ -917,7 +988,7 @@ class Match{
  syncFatigue(){this.fatigue=this.strain.map((v,i)=>cl((v+this.carry[i]+.35*this.chronic[i])*.756,0,85));}
  next(){if(this.done)return null;const r=this.r, ps=this.players,scoreBefore=[...this.score],gamesBefore=[...this.games],ends=this.ends,server=this.server,game=this.gameScores.length+1,side=i=>sideOf(i,ends),sy=(this.score[server]%2===0?1:-1)*(side(server)===0?1:-1);let pos=servePositions(server,this.score,ends),velocity=[pt(0,0),pt(0,0)],walk=[0,0];let actor=server,from={x:pos[actor].x+(side(actor)===0?.29:-.29),y:pos[actor].y+(side(actor)===0?.08:-.08)*(ps[actor].handedness==='left'?-1:1)},h=cl(1.03*P.bodyFor(ps[actor]).scale,.85,1.14),quality=.91,prev=null,events=[],winner=null,reason='',time=0,key=this.keyPoint??(Math.max(...this.score)>=this.target-3&&Math.abs(this.score[0]-this.score[1])<=3);let fatigueStart=[...this.fatigue],lastStroke=[null,null],contact=null;const acute=[0,0];ps.forEach(p=>p._acute=0);
  for(let n=0;n<200;n++){let opp=actor^1,p=ps[actor],q=ps[opp],as=side(actor),os=side(opp),fat=[...this.fatigue],start=pos.map(v=>({...v}));let plan=P.adaptivePlan(p,q,this.tacticalState[actor],fat[actor],fat[opp]);let choice=choose(r,{...p,coach:plan},q,fat[actor],fat[opp],as,from,h,quality,pos[opp],prev,n===0,this.score[server],key,pos[actor],{contact,ownVel:velocity[actor],oppVel:velocity[opp],oppLast:lastStroke[opp],ownLast:lastStroke[actor],strategy:this.tacticalState[actor],time,ownMemory:this.tacticalMemory[actor],oppMemory:this.tacticalMemory[opp]});let kind=choice.kind,b=makeBall(r,kind,from,h,choice.target,p,fat[actor],quality,1-quality,key,false,n===1,null,contact,choice.trajectoryMode);let cross=crossAt(b),netH=cross?1.524+.026*cl(Math.abs(cross.y)/3.05,0,1):1.524,netFault=!cross||cross.z<netH||Math.abs(cross.y)>3.05;
- let legal=n===0?serviceLegal(b.to,os,sy):inBounds(b.to,os);lastStroke[actor]={time,kind,quality,rescueUntil:time+(contact?.special?.recovery??0),rescueLockUntil:time+(contact?.special?.lock??0),airUntil:time+(contact?.geometry?.flightTime??0)*.5,back:contact?.geometry?.back??false};
+ let legal=n===0?serviceLegal(b.to,os,sy):inBounds(b.to,os);lastStroke[actor]={time,kind,quality,rescueUntil:time+(contact?.special?.recovery??0),rescueLockUntil:time+(contact?.special?.lock??0),airUntil:time+(contact?.geometry?.flightTime??0)*.5,back:contact?.geometry?.back??kind==='short',yaw:contact?.geometry?.yaw??null,strokeType:contact?.geometry?.strokeType??(kind==='short'?'serveBack':'serveFore')};
  let recv=intercept(b,pos[opp],q,fat[opp],os,kind,n===0,velocity[opp],{r,time,last:lastStroke[opp],sy,key,seed:(this.seed^Math.imul(this.total+1,0x9e3779b1)^Math.imul(n+1,0x85ebca6b))>>>0}),hit=recv.best;let duration=recv.stopAt,outcome='return',nextQuality=0,landing=null;
  // Actual legality is used only for adjudication, never to choose the receiver's movement.
  if(netFault){winner=opp;reason='下网';outcome='net';hit=null;}
@@ -937,6 +1008,7 @@ class Match{
  const exertion=load*(1+.35*cl(speed/4,0,1)+.25*reversal);
  acute[i]=cl(acute[i]*Math.exp(-duration*(speed<1.2?.055:.012)*P.recoveryScale(ps[i]))+(1-acute[i])*.034*exertion,0,1);ps[i]._acute=acute[i];}this.syncFatigue();
  this.stats[actor].shots++;this.stats[actor].types[kind]=(this.stats[actor].types[kind]||0)+1;if(landing)this.stats[actor].landings.push(landing);const impactGeometry=contact?.geometry||P.contactGeometry(start[actor],{...b.from,z:b.h},as,rm,pt(0,0));
+ if(impactGeometry.feasible&&lastStroke[actor].yaw==null)lastStroke[actor].yaw=impactGeometry.yaw;
  const previous=events.at(-1),incomingV=previous?P.ballVelocity(previous.ball,previous.duration):{x:0,y:0,z:0};
  const impact=impactGeometry.feasible?P.impactPose(impactGeometry,{...b.from,z:b.h},incomingV,P.ballVelocity(b,0),rm.body):null;
  events.push({n:n+1,actor,kind,specialRescue:contact?.special??null,strokeQuality:quality,contactGeometry:impactGeometry.feasible?{...impactGeometry,impact}:null,aim:{...choice.target},decision:{mode:plan.mode,intent:choice.intent||null,trajectoryMode:b.trajectoryMode,setup:choice.setup??0,risk:choice.risk??null,initiative:choice.initiative??null,opportunity:choice.opportunity??null,aggression:choice.aggression??null,expectedReply:choice.expectedReply??null,forecast:choice.forecast?{quality:choice.forecast.quality,margin:choice.forecast.margin,returnChance:choice.forecast.returnChance,back:choice.forecast.back,demand:choice.forecast.demand}:null,recovery:{...recovery}},ball:b,duration,time,plans,start,end:pos.map(v=>({...v})),outcome,forcedError,terminal,receiverError,landing,margin:hit?hit.margin:recv.miss?recv.miss.margin:null,quality:hit?nextQuality:null,receive:recv.attempt?{...recv.attempt,failed:recv.failed}:null,judgment:recv.letBall?"leave":null,rescueMotion:outcome==='winner'&&!recv.failed&&!recv.letBall?recv.reachAttempt:null,distances:ds,costs,acuteFatigue:acute.map(x=>x*100),fatigue:[...this.fatigue]});time+=duration;P.remember(this.tacticalMemory[actor],as,b,kind,duration);

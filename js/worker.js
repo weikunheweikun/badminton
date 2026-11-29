@@ -1,5 +1,5 @@
 /* Career worker. No blob URLs or embedded source code. */
-importScripts("../engine/spatial.js?v=16.3", "../engine/spatial-bridge.js?v=16.3");
+importScripts("../engine/spatial.js?v=16.7", "../engine/spatial-bridge.js?v=16.3");
 const CDN='https://cdn.jsdelivr.net/pyodide/v0.27.7/full/';
 const rootURL=new URL('../',self.location.href);
 let py,initializing;

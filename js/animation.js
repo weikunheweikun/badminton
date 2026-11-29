@@ -86,8 +86,9 @@ function action(e,ends,hand=1,deltaZ=0){
  const front=(e.actor^ends)===0?1:-1,p=e.start[e.actor],dy=(e.ball.from.y-p.y)*front*hand,forward=(e.ball.from.x-p.x)*front,h=e.ball.h,k=e.kind,depth=(e.actor^ends)===0?6.7-p.x:p.x-6.7,entry=e.plans?.[e.actor]?.initial||{x:0,y:0};
  const back=dy<-.12,highBack=dy<-.30&&(dy<-.48||forward<.16||h<2.45+deltaZ||entry.y*front*hand<-.65),jumpAttack=e.contactGeometry?.jump===true||(!e.contactGeometry&&k==='smash'&&h>=2.53+deltaZ&&depth>=2.25&&Math.abs(dy)<.72&&Math.hypot(entry.x,entry.y)<2.65);
  let type=k==='short'?'serveBack':k==='long'?'serveFore':h>1.92?(highBack&&!['smash','half','kill'].includes(k)?'overBack':jumpAttack?'jump':'overFore'):h<1.35||['net','lift','block'].includes(k)?(back?'lowBack':'lowFore'):(back?'back':'fore');
- const shared=e.contactGeometry?.strokeType;if(shared&&!['short','long'].includes(k)){type=shared==='aroundHead'||shared==='overFore'?(jumpAttack?'jump':'overFore'):shared;if(['net','lift','block'].includes(k)&&!['overBack','overFore','jump'].includes(type))type=shared.toLowerCase().includes('back')?'lowBack':'lowFore';}
- return {type,back:type.toLowerCase().includes('back'),side:dy,aroundHead:shared?shared==='aroundHead':back&&['jump','overFore'].includes(type),label:{serveBack:'反手短发球',serveFore:'正手高远发球',jump:['smash','half','kill'].includes(k)?(back?'头顶区杀球':'正手高点杀球'):(back?'头顶区正手高点击球':'正手高点击球'),overBack:'反手过顶击球',overFore:k==='smash'?'站姿下压杀球':back?'头顶区正手':'正手过顶击球',lowBack:'反手低位救球',lowFore:'正手低位救球',back:'反手平抽 / 挡球',fore:'正手平抽 / 挡球'}[type]};
+ const shared=e.contactGeometry?.strokeType||e.committedStrokeType;if(shared&&!['short','long'].includes(k)){type=shared==='aroundHead'||shared==='overFore'?(jumpAttack?'jump':'overFore'):shared;if(['net','lift','block'].includes(k)&&!['overBack','overFore','jump'].includes(type))type=shared.toLowerCase().includes('back')?'lowBack':'lowFore';}
+ const actualBack=type.toLowerCase().includes('back'),around=shared?shared==='aroundHead':back&&['jump','overFore'].includes(type);
+ return {type,back:actualBack,side:dy,aroundHead:around,label:{serveBack:'反手短发球',serveFore:'正手高远发球',jump:['smash','half','kill'].includes(k)?(around?'头顶区杀球':'正手高点杀球'):(around?'头顶区正手高点击球':'正手高点击球'),overBack:'反手过顶击球',overFore:k==='smash'?(around?'头顶区下压杀球':'站姿下压杀球'):around?'头顶区正手':'正手过顶击球',lowBack:'反手低位救球',lowFore:'正手低位救球',back:'反手平抽 / 挡球',fore:'正手平抽 / 挡球'}[type]};
 }
 // Separate backhand preparation and follow-through; not a mirrored forehand.
 // Each vector is [forward, racket-side, relative height] in the rotated torso frame.
@@ -203,7 +204,7 @@ function gaitFoot(plan,t,side,j,prevPlan,prevDuration,nextPlan,nextDuration,fron
 // anchors do not reset at a shot boundary, and support feet remain fixed.
 const tracks=new WeakMap(),prepared=new WeakSet();
 function prepareRally(r){
- if(!r?.events?.length||!r.events.every(e=>e.plans?.length===2)||prepared.has(r))return;prepared.add(r);SmashRescues.prepare(r);SmashStrokes.prepareWindows(r);
+ if(!r?.events?.length||!r.events.every(e=>e.plans?.length===2)||prepared.has(r))return;prepared.add(r);SmashRescues.prepare(r);SmashStrokes.prepareWindows(r);SmashSkeleton.prepareMemory(r);
  for(let i=0;i<2;i++){
   const front=(i^r.ends)===0?1:-1,body=SmashParts.bodyFor(r.bodyProfiles?.[i]),hand=body.hand,scale=body.scale,dominant=hand===1?1:0,samples=[],contacts=[],ownShots=[],bouts=[];let distance=0,time=0,last=null;
   for(const e of r.events){let p=e.plans[i];if(e.actor===i){const c={t:time,x:e.ball.from.x,y:e.ball.from.y,h:e.ball.h,kind:e.kind};ownShots.push(c);if(e.n>1)contacts.push(c);}for(let k=0,n=Math.max(1,Math.ceil(e.duration/.02));k<=n;k++){if(k===0&&samples.length)continue;let t=e.duration*k/n,q=Smash.pathState(p,t),pos=q.pos;if(last)distance+=Math.hypot(pos.x-last.x,pos.y-last.y);samples.push({t:time+t,d:distance,x:pos.x,y:pos.y,vx:q.vel.x,vy:q.vel.y});last=pos;}time+=e.duration;}
@@ -290,7 +291,7 @@ globalThis.SmashGesture=(()=>{
   serveFore:{ready:[.10,.27,-.44,.50,.28,-.72],load:[-.28,.34,-.46,-.24,.45,-.72],release:[.15,.30,-.39,.82,.10,-.38],free:[.36,-.10,-.30],turn:.22},
   serveBack:{ready:[.24,-.17,-.29,.79,-.31,.15],load:[.19,-.28,-.32,.55,-.65,.13],release:[.38,-.15,-.27,.93,-.14,.20],free:[.37,-.06,-.25],turn:-.10}
  };
- function family(e,ac){if(!e||!ac)return null;if(ac.type==='serveFore'||ac.type==='serveBack')return ac.type;if(ac.type==='overBack')return 'overBack';if(ac.type==='jump'||ac.type==='overFore')return e.kind==='smash'?'smash':'overhead';if(e.kind==='block')return 'block';if(e.kind==='net')return 'net';if(e.kind==='kill')return 'kill';return poses[ac.type]?ac.type:'fore';}
+ function family(e,ac){if(!e||!ac)return null;if(ac.type==='serveFore'||ac.type==='serveBack')return ac.type;if(ac.type==='overBack')return 'overBack';if(ac.type==='jump'||ac.type==='overFore')return e.kind==='smash'?'smash':'overhead';if(ac.back&&['block','net','kill'].includes(e.kind))return ac.type==='lowBack'?'lowBack':'back';if(e.kind==='block')return 'block';if(e.kind==='net')return 'net';if(e.kind==='kill')return 'kill';return poses[ac.type]?ac.type:'fore';}
  function ball(e,t,prev,next){if(!e)return null;if(t<0&&prev)return Smash.ballAt(prev.ball,cl(prev.duration+t,0,prev.duration));if(t>e.duration&&next)return Smash.ballAt(next.ball,cl(t-e.duration,0,next.duration));if(t<0)return pt(e.ball.from.x,e.ball.from.y,e.ball.h);return Smash.ballAt(e.ball,cl(t,0,e.duration));}
  function gaze(e,t,prev,next,head,f,axis,side,opponent,chase=0){
   // A short symmetric time filter follows the recorded shuttle, including across
@@ -309,12 +310,12 @@ globalThis.SmashGesture=(()=>{
 /* skeleton */
 globalThis.SmashSkeleton=(()=>{
 const S=Smash,{cl,mix,pt,blend,V,smooth,armIK,bezier,BODY}=SmashAnimMath,{action,strokeMotion,BACKHAND}=SmashStrokes,{stepAnchor,gaitFoot,scheduledFoot}=SmashFootwork;
-function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,profile={},idle=null){
+function rawPose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,profile={},idle=null){
  const BODY=SmashParts.bodyFor(profile),hand=BODY.hand,scale=BODY.scale,deltaZ=BODY.heightDelta;
  let motionT=e?Math.min(t,e.duration):t,front=(i^ends)===0?1:-1,plan=e?.plans[i],state=[4,5].includes(plan?.model)?S.pathState(plan,motionT):null,v=plan?S.pathPos(plan,Math.min(e.duration,t+.035)):p,prev=plan?S.pathPos(plan,Math.max(0,t-.035)):p,dx=state?state.vel.x*.07:v.x-prev.x,dy=state?state.vel.y*.07:v.y-prev.y;
  const whole=plan&&SmashFootwork.motionFrame(plan,motionT);if(whole&&t>=0&&t<=e.duration){dx=whole.vx*.07;dy=whole.vy*.07;}
  if(e&&t>e.duration){dx=0;dy=0;if(state)state={...state,vel:pt(0,0)};}if(restMotion){dx=restMotion[i].x;dy=restMotion[i].y}let mag=Math.hypot(dx,dy)||1,run=cl(Math.hypot(dx,dy)/.26,0,1),ux=dx/mag,uy=dy/mag;
- let choices=[];if(e&&i===e.actor&&t<strokeMotion(e).post)choices.push([e,t]);if(nextEvent&&i===nextEvent.actor&&e.duration-t<strokeMotion(nextEvent).pre)choices.push([nextEvent,t-e.duration]);if(prevEvent&&i===prevEvent.actor&&prevEvent.duration+t<strokeMotion(prevEvent).post)choices.push([prevEvent,prevEvent.duration+t]);if((e?.receive?.failed||e?.rescueMotion)&&i===(e.actor^1)&&!e.judgment){const a=e.receive?.failed?e.receive:e.rescueMotion,miss={actor:i,kind:a.q.z>1.9?'clear':a.q.z>1.35?'drive':'block',start:e.start.map((x,k)=>k===i?a.foot:x),ball:{from:{x:a.q.x,y:a.q.y},h:a.q.z,to:{x:6.7+front*3,y:a.q.y}},plans:e.plans,miss:true};const d=t-a.t;if(d>=-.21&&d<=.30)choices.push([miss,d]);}const strength=([s,dt])=>dt<0?smooth(1+dt/strokeMotion(s).pre):1-smooth(dt/strokeMotion(s).post);choices.sort((a,b)=>strength(b)-strength(a));let [hit,dt]=choices[0]||[null,0],ac=hit?action(hit,ends,hand,deltaZ):null,M=strokeMotion(hit),env=hit?strength([hit,dt]):0,low=ac?.type.startsWith('low'),over=ac?.type.startsWith('over')||ac?.type==='jump',jump=hit?.contactGeometry?.jump===true||ac?.type==='jump',contact=hit?pt(hit.ball.from.x,hit.ball.from.y,hit.ball.h):null;const special=SmashRescues.get(hit),specialEnv=special?env:0;
+ let choices=[];if(e&&i===e.actor&&t<strokeMotion(e).post)choices.push([e,t]);if(nextEvent&&i===nextEvent.actor&&e.duration-t<strokeMotion(nextEvent).pre)choices.push([nextEvent,t-e.duration]);if(prevEvent&&i===prevEvent.actor&&prevEvent.duration+t<strokeMotion(prevEvent).post)choices.push([prevEvent,prevEvent.duration+t]);if((e?.receive?.failed||e?.rescueMotion)&&i===(e.actor^1)&&!e.judgment){const a=e.receive?.failed?e.receive:e.rescueMotion,miss={actor:i,kind:a.q.z>1.9?'clear':a.q.z>1.35?'drive':'block',start:e.start.map((x,k)=>k===i?a.foot:x),ball:{from:{x:a.q.x,y:a.q.y},h:a.q.z,to:{x:6.7+front*3,y:a.q.y}},plans:e.plans,committedStrokeType:a.geometry?.strokeType,miss:true};const d=t-a.t;if(d>=-.21&&d<=.30)choices.push([miss,d]);}const strength=([s,dt])=>dt<0?smooth(1+dt/strokeMotion(s).pre):1-smooth(dt/strokeMotion(s).post);choices.sort((a,b)=>strength(b)-strength(a));let [hit,dt]=choices[0]||[null,0],ac=hit?action(hit,ends,hand,deltaZ):null,M=strokeMotion(hit),env=hit?strength([hit,dt]):0,low=ac?.type.startsWith('low'),over=ac?.type.startsWith('over')||ac?.type==='jump',jump=hit?.contactGeometry?.jump===true||ac?.type==='jump',contact=hit?pt(hit.ball.from.x,hit.ball.from.y,hit.ball.h):null;const special=SmashRescues.get(hit),specialEnv=special?env:0;
  // Face the net in ready stance. Turn hips into the travelling direction for
  // cross-steps; backpedal in a side-on stance, then rotate into the shot.
  let moveForward=ux*front,moveSide=uy*front,mode=run<.08?'准备':moveForward<-.55?'后撤交叉步':Math.abs(moveSide)>.65?'侧向并步':'上网并步';
@@ -332,7 +333,7 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  if(chase>0){movingYaw=mix(movingYaw,technique.yaw,chase);if(chase>.32)mode='转身回追';}
  const stepL=plan&&scheduledFoot(plan,motionT,-1),stepR=plan&&scheduledFoot(plan,motionT,1),clipL=SmashMotionClips.sample(stepL?.clip||'ready',stepL?.phase||0),clipR=SmashMotionClips.sample(stepR?.clip||'ready',stepR?.phase||0),clipDrop=(clipL.drop+clipR.drop)*.5,clipLean=(clipL.lean+clipR.lean)*.5,brakeClip=SmashMotionClips.sample('brake',braking);
  const shotClip=SmashMotionClips.sample(hit?.miss?'rescue':jump?'scissor':low?'lunge':'recovery',hit?cl((dt+M.pre)/(M.pre+M.post),0,1):0),splitClip=SmashMotionClips.sample('split',cl(t/Math.max(.05,plan?.readDelay||.10),0,1));
- const power=hit?.kind==='smash'&&!hit.miss,powerClip=SmashMotionClips.sample('powerSmash',hit?cl((dt+M.pre)/(M.pre+M.post),0,1):0);
+ const power=hit?.kind==='smash'&&!hit.miss&&!ac?.back,powerClip=SmashMotionClips.sample('powerSmash',hit?cl((dt+M.pre)/(M.pre+M.post),0,1):0);
  let swing=hit?(dt<0?mix(-M.wind,.10,smooth((dt+M.pre)/M.pre)):mix(.10,M.turn,smooth(dt/(M.post*.55)))):0;
  if(power){const u=cl((dt+M.pre)/M.pre,0,1);swing=dt<0?(u<.64?-M.wind:mix(-M.wind,.20,Math.pow((u-.64)/.36,1.65))):mix(.20,M.turn,1-Math.pow(1-cl(dt/.18,0,1),2.4));} 
  let backMotion=BACKHAND[ac?.type],base=front===1?0:Math.PI;
@@ -353,7 +354,7 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  if(geometry&&Number.isFinite(geometry.yaw)){
   // Use the same impact yaw throughout the stroke envelope. Distinct hip and shoulder
   // preparation remain, but both converge smoothly to the committed contact geometry.
-  const impactLocal=angleDelta(base,geometry.yaw),u=dt<0?smooth((dt+M.pre)/M.pre):smooth(dt/M.post),prepLocal=backMotion?impactLocal+hand*(geometry.strokeType==='overBack'?-.30:-.18):-hand*M.wind,followLocal=backMotion?impactLocal*.30+hand*.12*cl((hit.ball.to.y-hit.ball.from.y)*front*hand/Math.max(.5,Math.abs(hit.ball.to.x-hit.ball.from.x)),-1,1):hand*M.turn;
+  const impactLocal=angleDelta(base,geometry.yaw),u=dt<0?smooth((dt+M.pre)/M.pre):smooth(dt/M.post),outAngle=hit.ball.strokeEnvelope?.actualAngle??Math.atan2((hit.ball.to.y-hit.ball.from.y)*front*hand,Math.max(.1,Math.abs(hit.ball.to.x-hit.ball.from.x))),prepLocal=backMotion?impactLocal+hand*(geometry.strokeType==='overBack'?-.30:-.18):impactLocal-hand*M.wind*(ac?.aroundHead?.82:1),followLocal=backMotion?impactLocal*.30+hand*.18*cl(outAngle,-1,1):impactLocal+hand*(M.turn+.23*cl(outAngle,-1,1));
   const local=dt<0?prepLocal+angleDelta(prepLocal,impactLocal)*u:impactLocal+angleDelta(impactLocal,followLocal)*u;
   theta=base+movingYaw*(1-env)+local*env;hipYaw=base+movingYaw*(1-env)+local*env*(1-.35*(1-align));
  }
@@ -409,6 +410,7 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  if(hit){let back=ac.back,localPoint=v=>body(v[0],v[1],shoulder.z+v[2]),prep=localPoint(backMotion?.prep||M.prep),followVector=backMotion?.follow||M.follow;
  if(ac.type==='lowBack'&&['net','block'].includes(hit.kind))followVector=[.46,-.23,-.24];
  if(ac.type==='lowBack'&&hit.kind==='lift')followVector=[.56,.04,.45];
+ const direction=hit.ball.strokeEnvelope?.actualAngle; if(Number.isFinite(direction)){followVector=[...followVector];followVector[1]+=cl(Math.sin(direction)*.18,-.18,.18);followVector[0]+=cl((Math.cos(direction)-1)*.12,-.12,0);}
  let follow=localPoint(followVector);
  // Compact preparation for defense, full coil for overhead shots. A quadratic
  // swing path prevents the racket from moving in a straight line between key poses.
@@ -479,7 +481,71 @@ function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,
  if(attack>.30&&env<.35)mode='进攻衔接 / 前压';if(exit>.30&&env<.35)mode='跨步蹬地回位';if(lunge>.45&&env<.65)mode='前场制动跨步';if(chase>.32&&env<.35)mode='转身回追';if(jump&&env>.4)mode=jumpLift>.008?(power?'跳杀 · 腾空击球':'剪刀步 · 腾空击球'):(dt<0?'起跳准备':'落地缓冲');else if(power&&env>.42)mode=dt<-.065?'重杀 · 蓄力架拍':dt<.10?'重杀 · 蹬转下压':'重杀 · 随挥回位';if(special&&env>.32)mode=special.label+(dt>.10?' · 恢复重心':'');if(hit?.miss&&env>.25)mode='受压挥空';
  const head=V.add(shoulder,V.mul(axis,BODY.headOffset));const gaze=SmashGesture.gaze(e,t,prevEvent,nextEvent,head,f,axis,pt(-f.y,f.x,0),blend(idle?.opponent||pt(p.x+front*5,p.y,1.35),other.wrist,idleServe),chase);let com=pt(0,0,0);const mass=(q,w)=>{com=V.add(com,V.mul(q,w));};mass(blend(hip,shoulder,.53),.49);mass(head,.08);for(const leg of legs){mass(blend(leg.h,leg.knee,.43),.10);mass(blend(leg.knee,leg.ankle,.43),.045);mass(leg.ankle,.015);}for(const [sh,limb] of [[R,arm],[L,other]]){mass(blend(sh,limb.elbow,.44),.027);mass(blend(limb.elbow,limb.wrist,.43),.022);mass(limb.wrist,.006);} // normalized mass sum = 1
  return {com,technique:{chase,lunge,attack,exit},special:special?.type||null,body:BODY,hand,front,hip,shoulder,R,L,arm,other,racket,aim,legs,f,right,hr,hf,axis,head,gaze,contact,dt,ac,M,env,mode,yaw:theta,airborne:jumpLift>.008||.035*split*(1-env)>.009||lift>.06,impactNormal:kinetic?.normal||physical?.impact?.normal||null,impactBlend:kinetic?.weight??impactBlend,impactSpeed:kinetic?.speed??null,contactGap:contact?V.len(V.sub(contact,racket)):null};}
-return {pose};
+// V16.7: a deterministic, rally-wide pose timeline. Samples carry the
+// actual previous joint state instead of initializing each stroke at ready.
+// No frame-clock state: seeking, replay, speed changes and camera switches
+// sample the same pose. Caches belong to the rally (weak keys), not saves.
+const memoryTracks=new WeakMap(),step=1/60;let activeMemory=null;
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+const angleMix=(a,b,u)=>a+wrap(b-a)*u;
+const dirMix=(a,b,u)=>{const d=V.unit(blend(a,b,u));return V.len(d)>.5?d:(u<.5?a:b);};
+function rollOf(a){return a.ac?(a.ac.back?-1:1)*a.env*(a.dt<0?mix(-.40,.08,smooth(1+a.dt/a.M.pre)):mix(.08,.95,smooth(a.dt/.17))):.16;}
+function prepareMemory(r){
+ if(!r?.events?.length||memoryTracks.has(r.events[0]))return;
+ const starts=[];let time=0;for(const e of r.events){starts.push(time);time+=e.duration;}
+ const tr={events:r.events,starts,duration:time,ends:r.ends,profiles:r.bodyProfiles||[],samples:[new Map(),new Map()],states:[new Map(),new Map()],own:[[],[]]};
+ r.events.forEach((e,j)=>{memoryTracks.set(e,{tr,j});tr.own[e.actor].push(starts[j]);});
+}
+function indexAt(tr,T){let lo=0,hi=tr.starts.length;while(hi-lo>1){const mid=(lo+hi)>>1;if(tr.starts[mid]<=T+1e-9)lo=mid;else hi=mid;}return lo;}
+function sampleRaw(tr,i,T){
+ const j=indexAt(tr,T),e=tr.events[j],t=T-tr.starts[j],root=S.pathPos(e.plans[i],cl(t,0,e.duration));
+ const a=rawPose(i,root,e,t,tr.ends,tr.events[j+1],null,tr.events[j-1],0,tr.profiles[i]||{});
+ return {a,root};
+}
+function stateOf(a,root){
+ return {hip:V.sub(a.hip,pt(root.x,root.y,0)),axis:a.axis,yaw:Math.atan2(a.f.y,a.f.x),hipYaw:Math.atan2(a.hf.y,a.hf.x),
+  right:V.unit(V.sub(a.R,a.L)),wrist:V.sub(a.arm.wrist,a.R),pole:V.sub(a.arm.elbow,a.R),aim:a.aim,
+  free:V.sub(a.other.wrist,a.L),freePole:V.sub(a.other.elbow,a.L),gaze:a.gaze.forward,roll:rollOf(a)};
+}
+function stateMix(a,b,u){const z={};for(const k of ['hip','wrist','pole','free','freePole'])z[k]=blend(a[k],b[k],u);for(const k of ['axis','right','aim','gaze'])z[k]=dirMix(a[k],b[k],u);for(const k of ['yaw','hipYaw','roll'])z[k]=angleMix(a[k],b[k],u);return z;}
+function rawState(tr,i,k){const cache=tr.samples[i];if(cache.has(k))return cache.get(k);const T=k*step,{a,root}=sampleRaw(tr,i,T),v=stateOf(a,root);cache.set(k,v);return v;}
+function carriedState(tr,i,k){
+ const cache=tr.states[i];if(cache.has(k))return cache.get(k);
+ // Bounded causal memory (~150 ms). A compact guard or the previous follow-
+ // through flows into the next preparation, without a mandatory neutral pose.
+ let v=rawState(tr,i,k-9),sum=.07;
+ for(const [offset,w] of [[-6,.12],[-3,.20],[-1,.24],[0,.37]]){v=stateMix(v,rawState(tr,i,k+offset),w/(sum+w));sum+=w;}
+ cache.set(k,v);return v;
+}
+function nearestOwn(tr,i,T){const a=tr.own[i];let lo=0,hi=a.length;while(lo<hi){const mid=(lo+hi)>>1;if(a[mid]<T)lo=mid+1;else hi=mid;}return Math.min(Math.abs(T-(a[lo]??Infinity)),Math.abs(T-(a[lo-1]??-Infinity)));}
+function pose(i,p,e,t,ends,nextEvent=null,restMotion=null,prevEvent=null,rest=0,profile={},idle=null){
+ const mem=e&&memoryTracks.get(e);if(!mem||restMotion||!Number.isFinite(t)||t<0)return rawPose(i,p,e,t,ends,nextEvent,restMotion,prevEvent,rest,profile,idle);
+ const {tr,j}=mem,T=tr.starts[j]+t,at=indexAt(tr,T);
+ if(activeMemory!==tr){if(activeMemory)for(const cache of [...activeMemory.samples,...activeMemory.states])cache.clear();activeMemory=tr;}
+ // Bound caches even for exceptionally long rallies; eviction affects cost,
+ // never the output, because every sample is a pure function of rally time.
+ for(const cache of [...tr.samples,...tr.states])if(cache.size>900)cache.clear();
+ // At a shared event boundary, use one canonical pose on both sides, including
+ // exact physical contact. Terminal recovery stays on the final event.
+ const canonical=tr.events[at],local=T-tr.starts[at];
+ const a=rawPose(i,p,canonical,local,ends,tr.events[at+1],null,tr.events[at-1],rest,profile,idle);
+ const distance=nearestOwn(tr,i,T),weight=smooth((distance-.035)/.105);
+ if(weight<=1e-8)return {...a,racketRoll:rollOf(a),memoryWeight:0};
+ const q=T/step,k=Math.floor(q),history=stateMix(carriedState(tr,i,k),carriedState(tr,i,k+1),q-k),current=stateOf(a,p),v=stateMix(current,history,weight);
+ const B=a.body;
+ // Retain planned foot plants. Allow small pelvis carry only when both legs
+ // remain within their physical reach. Re-solve all affected joints by IK.
+ const proposed=V.sub(v.hip,current.hip),len=V.len(proposed),move=V.mul(proposed,Math.min(.45,.045/Math.max(.001,len))),hipCandidate=V.add(a.hip,move),hy=angleMix(current.hipYaw,v.hipYaw,.42),candidateHr=pt(-Math.sin(hy),Math.cos(hy),0);
+ const legal=a.legs.every((leg,k)=>V.len(V.sub(leg.ankle,V.add(hipCandidate,V.mul(candidateHr,(k===0?-1:1)*B.hipHalf))))<=B.thigh+B.shin-.002);
+ const hip=legal?hipCandidate:a.hip,hr=legal?candidateHr:a.hr,hf=legal?pt(Math.cos(hy),Math.sin(hy),0):a.hf;
+ const axis=v.axis,shoulder=V.add(hip,V.mul(axis,B.torso)),f=pt(Math.cos(v.yaw),Math.sin(v.yaw),0),right=pt(-f.y*a.hand,f.x*a.hand,0),side=v.right,R=V.add(shoulder,V.mul(side,B.shoulderHalf)),L=V.sub(shoulder,V.mul(side,B.shoulderHalf));
+ const arm=armIK(R,V.add(R,v.wrist),v.pole,B.upperArm,B.forearm),other=armIK(L,V.add(L,v.free),v.freePole,B.upperArm,B.forearm),aim=v.aim,racket=V.add(arm.wrist,V.mul(aim,B.racketCenter));
+ const legs=legal?a.legs.map((l,k)=>{const h=V.add(hip,V.mul(hr,(k===0?-1:1)*B.hipHalf)),leg=armIK(h,l.ankle,V.sub(l.knee,l.h),B.thigh,B.shin);return {...l,h,knee:leg.elbow,ankle:leg.wrist};}):a.legs;
+ const head=V.add(shoulder,V.mul(axis,B.headOffset)),gf=v.gaze,planar=V.unit(pt(gf.x,gf.y,0)),gs=V.len(planar)>.1?pt(-planar.y,planar.x,0):pt(-f.y,f.x,0),gu=V.unit(pt(-gs.y*gf.z,gs.x*gf.z,Math.hypot(gf.x,gf.y)));
+ const com=V.add(a.com,V.mul(V.sub(hip,a.hip),.65));
+ return {...a,hip,hr,hf,axis,shoulder,R,L,f,right,arm,other,aim,racket,legs,head,gaze:{forward:gf,side:gs,up:gu},com,yaw:v.yaw,racketRoll:v.roll,memoryWeight:weight,impactBlend:a.impactBlend*(1-weight),contactGap:a.contact?V.len(V.sub(a.contact,racket)):null};
+}
+return {pose,prepareMemory};
 })();
 
 
@@ -587,7 +653,7 @@ shell(torsoRings,torsoCenters,(k,j,mid,rad)=>{let facing=V.dot(V.unit(rad),fw),e
 bone(shoulder,V.add(shoulder,V.mul(axis,.13*hs)),skin,.091);
 for(let [sh,limb] of [[L,other],[R,arm]]){let sleeve=blend(sh,limb.elbow,.40);bone(sh,sleeve,shirts[i],.092);bone(sleeve,limb.elbow,skin,.064);bone(limb.elbow,limb.wrist,skin,.056);dot(limb.elbow,.035,.035,skin);dot(limb.wrist,.038,.038,skin)}
 // Racket shares the existing exact three-dimensional impact geometry.
-let gripEnd=V.add(arm.wrist,V.mul(aim,.10)),neck=V.add(racket,V.mul(aim,-.13));bone(arm.wrist,gripEnd,'#253538',.045,false);dot(V.add(arm.wrist,V.mul(aim,.035)),.045,.041,skin);bone(gripEnd,neck,'#e4eae4',.022,false);let perp=V.sub(right,V.mul(aim,V.dot(right,aim)));if(V.len(perp)<.02)perp=V.sub(pt(0,0,1),V.mul(aim,aim.z));perp=V.unit(perp);let normal=V.unit(pt(aim.y*perp.z-aim.z*perp.y,aim.z*perp.x-aim.x*perp.z,aim.x*perp.y-aim.y*perp.x)),roll=a.ac?(a.ac.back?-1:1)*a.env*(a.dt<0?mix(-.40,.08,smooth(1+a.dt/a.M.pre)):mix(.08,.95,smooth(a.dt/.17))):.16;perp=V.add(V.mul(perp,Math.cos(roll)),V.mul(normal,Math.sin(roll)));if(a.impactNormal&&a.impactBlend>0){const n=a.impactNormal,physicalPerp=V.unit(pt(n.y*aim.z-n.z*aim.y,n.z*aim.x-n.x*aim.z,n.x*aim.y-n.y*aim.x));const v=V.dot(physicalPerp,perp)<0?V.mul(physicalPerp,-1):physicalPerp;perp=V.unit(blend(perp,v,a.impactBlend));}let ring=[];for(let j=0;j<28;j++){let w=j/28*Math.PI*2;ring.push(V.add(racket,V.add(V.mul(aim,.139*Math.cos(w)),V.mul(perp,.094*Math.sin(w)))))}surface(ring,'#e6f0e520','#f0f3e8',1.45);for(let k of [-.5,0,.5]){let len=.139*Math.sqrt(1-k*k),d=V.add(racket,V.mul(perp,k*.094));bone(V.add(d,V.mul(aim,-len)),V.add(d,V.mul(aim,len)),'#e2ece580',.010,false)}
+let gripEnd=V.add(arm.wrist,V.mul(aim,.10)),neck=V.add(racket,V.mul(aim,-.13));bone(arm.wrist,gripEnd,'#253538',.045,false);dot(V.add(arm.wrist,V.mul(aim,.035)),.045,.041,skin);bone(gripEnd,neck,'#e4eae4',.022,false);let perp=V.sub(right,V.mul(aim,V.dot(right,aim)));if(V.len(perp)<.02)perp=V.sub(pt(0,0,1),V.mul(aim,aim.z));perp=V.unit(perp);let normal=V.unit(pt(aim.y*perp.z-aim.z*perp.y,aim.z*perp.x-aim.x*perp.z,aim.x*perp.y-aim.y*perp.x)),roll=a.racketRoll??(a.ac?(a.ac.back?-1:1)*a.env*(a.dt<0?mix(-.40,.08,smooth(1+a.dt/a.M.pre)):mix(.08,.95,smooth(a.dt/.17))):.16);perp=V.add(V.mul(perp,Math.cos(roll)),V.mul(normal,Math.sin(roll)));if(a.impactNormal&&a.impactBlend>0){const n=a.impactNormal,physicalPerp=V.unit(pt(n.y*aim.z-n.z*aim.y,n.z*aim.x-n.x*aim.z,n.x*aim.y-n.y*aim.x));const v=V.dot(physicalPerp,perp)<0?V.mul(physicalPerp,-1):physicalPerp;perp=V.unit(blend(perp,v,a.impactBlend));}let ring=[];for(let j=0;j<28;j++){let w=j/28*Math.PI*2;ring.push(V.add(racket,V.add(V.mul(aim,.139*Math.cos(w)),V.mul(perp,.094*Math.sin(w)))))}surface(ring,'#e6f0e520','#f0f3e8',1.45);for(let k of [-.5,0,.5]){let len=.139*Math.sqrt(1-k*k),d=V.add(racket,V.mul(perp,k*.094));bone(V.add(d,V.mul(aim,-len)),V.add(d,V.mul(aim,len)),'#e2ece580',.010,false)}
 
 // Head and hair use an oriented ellipsoid, with the hair covering the rear
 // and upper head. Front facial shading never appears through the back.
