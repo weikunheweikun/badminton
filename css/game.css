@@ -309,3 +309,92 @@ button:hover:not(:disabled){background:#e5e8df;border-color:#9daea3}
 }
 
 @media(max-width:740px){.profilehero{display:flex;flex-wrap:wrap}.profilehero .ratingpair{width:100%}.profile-analytics{padding:12px 10px}.watchcard .match-toolbar.live-actions{grid-template-columns:repeat(2,minmax(0,1fr))}.watchcard .match-toolbar:not(:has(.watch-tactic)){grid-template-columns:repeat(2,minmax(0,1fr))}.watchcard .arena-layout{width:100%;max-width:560px}.nav-label{white-space:normal}.setuphero .decoration{display:none!important}.report-tabs{flex-wrap:wrap}.report-tabs button{flex:1 1 100px}.prematch-players>div{min-width:0;overflow-wrap:anywhere}.match-result-score-head,.match-result-score-row{grid-template-columns:minmax(0,1fr) repeat(4,minmax(24px,38px));gap:3px;padding:6px 3px}.profilemodal .attrgrid{grid-template-columns:minmax(0,1fr)}.shell .topbar .mobilebrand{display:none}.mail-reading .mail-copy{overflow-wrap:anywhere}.setup>.row{flex-wrap:wrap}.setup>.row>.row{flex-wrap:wrap}.watchcard .arena-board-grid{grid-template-columns:minmax(0,1fr) repeat(3,clamp(25px,8vw,36px))}}
+
+/* Fixed live viewing layout; menus scroll independently of the court. */
+.watch-shade[hidden],#watchSettings[hidden]{display:none!important}
+.watch-shade{position:fixed;inset:0;z-index:30;background:#172a3066;touch-action:none}
+.watchcard #watchSettings.watch-settings{position:fixed;z-index:31;top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));width:min(440px,calc(100vw - 16px));max-width:none;max-height:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain;border-radius:12px;display:grid;gap:10px;padding:14px;box-shadow:0 12px 40px #182a3055}
+.watch-settings #cameraAngle{display:block;margin-top:4px}
+.watch-settings-grid,.watch-menu-links,.watch-settings-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.watch-settings-grid label{display:grid;gap:4px;min-width:0;font-weight:650;font-size:13px;white-space:normal}
+.watch-settings-grid select{width:100%;max-width:none;min-width:0;min-height:40px;font-size:14px}
+.watch-settings-grid button,.watch-menu-links button,.watch-settings>div:first-child button{min-height:40px;font-size:13px;white-space:normal}
+.watch-settings-grid button{align-self:end}
+.watch-settings-checks label{display:flex;align-items:center;gap:6px;min-height:34px;font-size:13px}
+.watch-settings-checks input{width:18px;height:18px;accent-color:#537b65}
+@media(max-width:740px), (max-height:500px){
+ html:has(.watchcard),body:has(.watchcard){height:100%;overflow:hidden;overscroll-behavior:none;scrollbar-gutter:auto}
+ body:has(.watchcard) #root,.immersive:has(.watchcard),.immersive-content:has(.watchcard){height:100dvh;min-height:0!important;max-height:100dvh;overflow:hidden}
+ .immersive-content:has(.watchcard){display:flex!important;flex-direction:column;gap:0;padding:0}
+ .watchhead{display:flex!important;flex-direction:row;flex-wrap:nowrap;align-items:center;flex:0 0 auto;min-height:0;height:auto;max-height:none;padding:max(5px,env(safe-area-inset-top)) 8px 5px;gap:7px}
+ .watchhead>div:first-child{width:auto;flex:1;min-width:0;gap:7px;overflow:hidden}
+ .watchhead>div:last-child{flex:0 0 auto;overflow:visible;flex-wrap:nowrap;margin:0}
+ .watchhead button{min-height:40px;padding:5px 8px;font-size:12px;white-space:nowrap}
+ .watchtitle{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px;line-height:1.2}
+ .watchtitle small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px}
+ .watchbody{flex:1 1 0;min-height:0;max-height:100%;width:100%;padding:5px 6px max(5px,env(safe-area-inset-bottom));display:flex;flex-direction:column;overflow:hidden}
+ .watchcard.card{display:flex;flex:1 1 0;min-height:0;max-height:100%;flex-direction:column;gap:4px;overflow:visible}
+ .watchcard .spatial-panel{display:flex;flex:1 1 0;min-height:0;flex-direction:column;gap:0}
+ .watchcard .arena-layout:not(:fullscreen):not(.live-fullscreen-fallback){display:flex;flex-direction:column;gap:4px;flex:1 1 0;height:100%;min-height:0;width:100%;max-width:100%;align-items:center;justify-content:stretch}
+ .watchcard .arena-broadcast{position:static;flex:0 0 auto;height:86px;min-height:86px;max-height:86px;display:grid;grid-template-rows:20px 1fr;width:100%;max-width:560px}
+ .watchcard .arena-board-head{padding:2px 8px;font-size:10px}
+ .watchcard .arena-board-grid{grid-template-rows:16px repeat(2,minmax(0,1fr));grid-template-columns:minmax(0,1fr) repeat(3,34px)}
+ .watchcard .arena-board-name{padding:2px 5px;min-height:0;font-size:12px}
+ .watchcard .arena-layout:not(:fullscreen):not(.live-fullscreen-fallback) .spatial-stage{flex:1 1 0;min-height:0;height:100%;width:100%;max-width:100%;max-height:none;aspect-ratio:auto;display:flex;align-items:center;justify-content:center;border:0;background:var(--bg);box-shadow:none}
+ .watchcard .spatial-stage canvas{width:100%;height:100%;min-height:0;object-fit:contain;touch-action:none}
+ .watchcard .match-toolbar.live-actions{position:static;flex:0 0 auto;min-height:0;height:auto;grid-template-columns:repeat(2,minmax(0,1fr));display:grid;gap:4px;padding:0;border:0;box-shadow:none;max-width:560px}
+ .watchcard .match-toolbar button{min-height:40px;padding:3px 5px;line-height:1.1;font-size:12px}
+ .watchcard .watch-tactic span{font-size:10px;line-height:1.1;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+ .watchcard .match-status-note{flex:0 0 auto;margin:0 auto;font-size:11px;line-height:1.2}
+ .watchcard.legacy-watch .stable-court{display:none}
+ .watchcard #watchSettings.watch-settings{max-height:calc(100dvh - 16px);width:calc(100vw - 16px);max-width:440px}
+}
+@media(max-height:500px) and (orientation:landscape){
+ .watchcard .arena-layout:not(:fullscreen):not(.live-fullscreen-fallback){display:grid;grid-template-columns:minmax(125px,25%) minmax(0,1fr);grid-template-rows:minmax(0,1fr);align-items:start}
+ .watchcard .arena-broadcast{height:86px;width:100%;align-self:start}
+ .watchcard .match-toolbar.live-actions{grid-template-columns:repeat(4,minmax(0,1fr));max-width:none}
+ .watchcard .match-toolbar button{min-height:34px}
+}
+@media(min-width:741px) and (min-height:501px){.watchcard .arena-layout{width:min(100%,1280px,max(240px,calc((100dvh - 128px)*16/9)))}}
+
+/* Fullscreen broadcast: independent scoreboard and transport controls. */
+.fullscreen-watch-controls{display:none}
+html.watch-fullscreen:has(.watchcard),html.watch-fullscreen:has(.watchcard) body{height:100%;overflow:hidden;overscroll-behavior:none;scrollbar-gutter:auto}
+html.watch-fullscreen:has(.watchcard) #root,html.watch-fullscreen:has(.watchcard) .immersive:has(.watchcard),html.watch-fullscreen:has(.watchcard) .immersive-content:has(.watchcard){height:100dvh;min-height:0!important;max-height:100dvh;overflow:hidden;width:100%;display:flex;flex-direction:column;gap:0}
+html.watch-fullscreen:has(.watchcard) .immersive-content:has(.watchcard) .watchhead,html.watch-fullscreen:has(.watchcard) .watchcard .live-actions,html.watch-fullscreen:has(.watchcard) .watchcard .match-status-note,html.watch-fullscreen:has(.watchcard) .watchcard .stable-court{display:none!important}
+html.watch-fullscreen:has(.watchcard) .watchbody:has(.watchcard){display:flex;flex:1 1 0;min-height:0;max-width:none;width:100%;margin:0;padding:0;overflow:hidden}
+html.watch-fullscreen:has(.watchcard) .watchcard.card,html.watch-fullscreen:has(.watchcard) .watchcard .spatial-panel{display:flex;flex-direction:column;flex:1 1 0;min-height:0;min-width:0;max-height:100%;width:100%;gap:0;padding:0;margin:0;border:0;box-shadow:none;background:#253c37}
+html.watch-fullscreen:has(.watchcard) .watchcard .arena-layout{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr);grid-template-areas:'score controls' 'court court';align-items:center;align-content:stretch;gap:8px;flex:1 1 0;min-height:0;height:100%;width:100%;max-width:none;box-sizing:border-box;padding:max(8px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));}
+html.watch-fullscreen:has(.watchcard) .watchcard .arena-broadcast{grid-area:score;position:static;justify-self:start;display:grid;grid-template-rows:22px 1fr;width:min(100%,420px);max-width:none;height:94px;min-height:0;max-height:none;border-radius:8px;overflow:hidden;box-shadow:none;}
+html.watch-fullscreen:has(.watchcard) .watchcard .arena-board-head{font-size:11px;line-height:1.2;padding:3px 9px;align-items:center;letter-spacing:0;}
+html.watch-fullscreen:has(.watchcard) .watchcard .arena-board-grid{grid-template-columns:minmax(0,1fr) repeat(3,clamp(34px,4vw,54px));grid-template-rows:16px repeat(2,minmax(0,1fr));font-size:14px;min-height:0;}
+html.watch-fullscreen:has(.watchcard) .watchcard .arena-board-grid>span{font-size:10px;line-height:1.2;padding:2px 4px;white-space:nowrap;}
+html.watch-fullscreen:has(.watchcard) .watchcard .arena-board-grid>span:first-child{padding-left:8px;}
+html.watch-fullscreen:has(.watchcard) .watchcard .arena-board-name{font-size:14px;padding:2px 8px;min-height:0;gap:5px;}
+html.watch-fullscreen:has(.watchcard) .watchcard .arena-cell{font-size:19px;line-height:1;font-weight:750;min-height:0;}
+html.watch-fullscreen:has(.watchcard) .watchcard .arena-layout .spatial-stage{grid-area:court;align-self:stretch;display:flex;align-items:center;justify-content:center;aspect-ratio:auto;width:100%;height:100%;max-width:none;max-height:none;min-height:0;margin:0;border:0;border-radius:6px;background:#253c37;box-shadow:none;}
+html.watch-fullscreen:has(.watchcard) .watchcard .spatial-stage canvas{display:block;width:100%;height:100%;min-height:0;object-fit:contain;touch-action:none;}
+html.watch-fullscreen:has(.watchcard) .watchcard .fullscreen-watch-controls{grid-area:controls;display:flex;align-items:center;justify-content:end;gap:8px;min-width:0;}
+html.watch-fullscreen:has(.watchcard) .fullscreen-watch-controls button{min-height:44px;padding:8px 16px;white-space:nowrap;font-size:14px;line-height:1.15;border-radius:8px;}
+html.watch-fullscreen:has(.watchcard) .fullscreen-watch-primary button{min-width:112px;background:#77977e;color:#fff;border-color:#9db8a2;font-weight:750;}
+@media(orientation:portrait){
+ html.watch-fullscreen:has(.watchcard) .watchcard .arena-layout{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:'score' 'court' 'controls';gap:6px;padding:max(5px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));}
+ html.watch-fullscreen:has(.watchcard) .watchcard .arena-broadcast{justify-self:center;width:min(100%,520px);height:86px;grid-template-rows:20px 1fr;}
+ html.watch-fullscreen:has(.watchcard) .watchcard .fullscreen-watch-controls{justify-self:center;width:min(100%,520px);display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:6px;}
+ html.watch-fullscreen:has(.watchcard) .fullscreen-watch-controls button{width:100%;min-width:0;padding:5px 4px;font-size:13px;}
+}
+@media(max-height:500px) and (orientation:landscape){
+ html.watch-fullscreen:has(.watchcard) .watchcard .arena-layout{grid-template-columns:minmax(0,1fr) auto;gap:4px;padding:max(4px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-right)) max(4px,env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left));}
+ html.watch-fullscreen:has(.watchcard) .watchcard .arena-broadcast{width:min(100%,350px);height:70px;grid-template-rows:17px 1fr;}
+ html.watch-fullscreen:has(.watchcard) .watchcard .arena-board-grid{grid-template-rows:13px repeat(2,minmax(0,1fr));grid-template-columns:minmax(0,1fr) repeat(3,34px);}
+ html.watch-fullscreen:has(.watchcard) .watchcard .arena-board-head,html.watch-fullscreen:has(.watchcard) .watchcard .arena-board-grid>span{font-size:10px;padding:1px 5px;}
+ html.watch-fullscreen:has(.watchcard) .watchcard .arena-board-name{font-size:12px;padding:1px 5px;}
+ html.watch-fullscreen:has(.watchcard) .watchcard .arena-cell{font-size:16px;}
+ html.watch-fullscreen:has(.watchcard) .fullscreen-watch-controls button{padding:6px 10px;font-size:12px;}
+ html.watch-fullscreen:has(.watchcard) .fullscreen-watch-primary button{min-width:92px;}
+}
+
+.fullscreen-watch-shortcuts{display:none}
+html.watch-fullscreen:has(.watchcard) .fullscreen-watch-shortcuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:6px}
+html.watch-fullscreen:has(.watchcard) .fullscreen-watch-shortcuts button{min-height:40px;padding:5px;font-size:13px}
+html.watch-fullscreen:has(.watchcard) .fullscreen-watch-primary button{background:#42674f;border-color:#9db8a2;color:#fff}
