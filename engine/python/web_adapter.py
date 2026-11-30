@@ -3,7 +3,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT/'engine'))
 import career as m, career_events as old, registration as reg
-from match_engine import match_statistics, restore_match
+from match_engine import match_statistics, restore_match, start_match_v71
 from analytics import player_report
 import qualification as qual
 import career_news as news
@@ -385,10 +385,74 @@ def handle(action,data):
     save=json.dumps(S,ensure_ascii=False,separators=(',',':'))
     return {'state':view(S),'result':result,'save':save}
 
+# Exhibition matches have their own state and RNG, never the career save S.
+Q=None
+
+def quick_public(q, append=False):
+    game=q['game']; item=q['item']; snap=vars(game)
+    finished=max(game.games)==2
+    if finished:
+        rec={'winner':(item['a'],item['b'])[game.games.index(2)],'outcome':'played','history':game.history,'log':game.log,'final_snapshot':snap,'statistics':match_statistics(game.log)}
+        out=public_match(item,record=rec)
+    else:
+        out=public_match(item,active=snap)
+    out['coach_plans']=q['plans']
+    if append:out['log']=out['log'][-1:]
+    return out
+
+def quick_handle(action,data):
+    global Q
+    if action=='quick_start':
+        a,b,control=(data.get(k) for k in ('a','b','control'))
+        if any(type(i) is not int or not 1<=i<=len(ROSTER) for i in (a,b)) or a==b:raise ValueError('请选择两名不同的球员')
+        if control is not None and (type(control) is not int or control not in (a,b)):raise ValueError('只能选择一方或纯观战')
+        # Same initial roster as the opening selection; fresh match seed each time.
+        world=m.create(42,roster_input=ROSTER)
+        players=[next(p for p in world['players'] if p['id']==i) for i in (a,b)]
+        world['world_seed']=int(data.get('seed',secrets.randbits(32)))
+        item={'event_id':'quick','serial':world['world_seed'],'date':'2027-01-01','stage':'EX','a':a,'b':b}
+        game=start_match_v71(world,'quick',a,b,'EX',item['serial'],fast=False)
+        game.spatial_detail=True
+        Q={'item':item,'game':game,'control':control,'plans':{}}
+        return {'match':quick_public(Q),'players':[person(p) for p in players],'control':control}
+    if action=='quick_close':
+        Q=None
+        return {'closed':True}
+    if Q is None:raise ValueError('请先选择快速对战球员')
+    item=Q['item']; game=Q['game']
+    if data.get('event')!=item['event_id'] or data.get('serial')!=item['serial']:raise ValueError('快速对战已变化，请重新进入')
+    if action=='quick_prefetch':
+        if not game.log or max(game.games)==2 or len(game.log)!=data.get('points') or game.log[-1]['event']!='point':return {'prefetched':False}
+        clone=copy.deepcopy(game);clone.coach_plans=Q['plans'];clone.point()
+        return {'prefetched':True}
+    if max(game.games)==2:raise ValueError('比赛已经结束')
+    own=None if Q['control'] is None else str((item['a'],item['b']).index(Q['control']))
+    if action=='quick_coach':
+        if data.get('points')!=len(game.log):raise ValueError('比分已变化，请重新打开战术面板')
+        plans=data.get('plans')
+        if own is None or not isinstance(plans,dict) or set(plans)!={own} or not isinstance(plans[own],dict):raise ValueError('只能调整所选一方的战术')
+        Q['plans']={own:clean_plan(plans[own])}
+        return {'match':quick_public(Q),'result':{'coach':True}}
+    if action!='quick_play':raise ValueError('未知快速对战操作')
+    until=data.get('until','point')
+    if until not in ('point','interval','game','match') or data.get('retire_id') is not None:raise ValueError('无效比赛操作')
+    if 'skip_plan' in data and (own is None or until=='point'):raise ValueError('当前操作不支持战术')
+    # Commit only after the engine completes successfully.
+    trial=copy.deepcopy(game); plans=Q['plans']
+    if 'skip_plan' in data:plans={own:clean_plan(data['skip_plan'])}
+    trial.coach_plans=plans;trial.run(until)
+    Q={**Q,'game':trial,'plans':plans}
+    append=until=='point'
+    out=quick_public(Q,append)
+    return {'match':out,'append_log':append,'result':{'finished':out['finished'],'winner':out['winner'],'history':out['history']}}
+
 def rpc(action,data_json):
     global S
     # State-changing operations are transactional; UI cannot leave partial mutations on errors.
     data=json.loads(data_json);backup=None;local=None
+    if action.startswith('quick_'):
+        try:return json.dumps(quick_handle(action,data),ensure_ascii=False,separators=(',',':'))
+        except Exception as e:return json.dumps({'error':str(e) or type(e).__name__},ensure_ascii=False)
     # Tiny idempotent operation: no transaction snapshot, world projection or full save.
     if action=='read_inbox':
         if S is None:return json.dumps({'error':'请先创建生涯'},ensure_ascii=False)
